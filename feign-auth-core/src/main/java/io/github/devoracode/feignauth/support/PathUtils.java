@@ -181,6 +181,51 @@ public final class PathUtils {
 	}
 
 	/**
+	 * 解析 HTTP(S) 请求 URL 的 authority 与请求路径，统一鉴权注入、过期令牌处理和重试策略的拆解口径。
+	 *
+	 * <p>authority 与 {@link #parseBaseUrl(String)} 使用同一套归一化规则：scheme、host 转小写并补全默认端口，
+	 * 因此请求侧与配置侧可以直接比较。路径按 {@link #normalizeRequestPath(String)} 折叠重复斜杠、去掉末尾斜杠，
+	 * 没有路径段时返回根路径 {@code "/"}。
+	 *
+	 * <p><b>示例：</b></p>
+	 * <pre>{@code
+	 * PathUtils.parseHttpUrl("https://API.example.com/v1?x=1").getAuthority()   // "https://api.example.com:443"
+	 * PathUtils.parseHttpUrl("https://API.example.com/v1?x=1").getRequestPath() // "/v1"
+	 * PathUtils.parseHttpUrl("https://api.example.com").getRequestPath()        // "/"
+	 * PathUtils.parseHttpUrl("orders")                                          // null
+	 * }</pre>
+	 *
+	 * @param url 待解析的请求 URL
+	 * @return 拆解结果；{@code url} 空白、无法解析或不是带主机的 http(s) 地址时返回 {@code null}
+	 * @since 2.3.0
+	 */
+	public static RequestUrlParts parseHttpUrl(String url) {
+		if (StringUtils.isBlank(url)) {
+			return null;
+		}
+		try {
+			URI uri = URI.create(url.trim());
+			if (!isHttpScheme(uri.getScheme()) || StringUtils.isBlank(uri.getHost())) {
+				return null;
+			}
+			return new RequestUrlParts(authorityOf(uri), requestPathOf(uri));
+		}
+		catch (IllegalArgumentException ex) {
+			return null;
+		}
+	}
+
+	/** 使用与请求匹配相同的规则取请求路径；没有路径段时按根路径处理。 */
+	private static String requestPathOf(URI uri) {
+		return normalizeRequestPath(StringUtils.defaultIfEmpty(uri.getRawPath(), "/"));
+	}
+
+	/** scheme 是否为 http 或 https。 */
+	private static boolean isHttpScheme(String scheme) {
+		return "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+	}
+
+	/**
 	 * 一次性解析 base-url，同时给出 authority 与路径段两个派生值。
 	 *
 	 * <p><b>两个派生值的回退是各自独立的：</b>authority 取不到（相对 URL、scheme 缺失）时返回
@@ -231,6 +276,31 @@ public final class PathUtils {
 		// 与请求路径同口径折叠连续斜杠：否则 base-url 写成 https://api.x.com/api//v1 时，
 		// 配置侧路径剥不掉已归一化的请求路径，配置的路径段作为外层前缀会静默失效
 		return StringUtils.stripEnd(normalizeRequestPath(StringUtils.defaultString(uri.getRawPath())), "/");
+	}
+
+	/**
+	 * {@link #parseHttpUrl(String)} 的结果：请求 URL 的归一化 authority 与请求路径。
+	 *
+	 * <p>{@code getAuthority()} 返回 {@code scheme://host:port}，默认端口已补全、大小写已归一；
+	 * {@code getRequestPath()} 返回不含查询串的归一化路径，根路径为 {@code "/"}。
+	 *
+	 * @author devoracode
+	 * @since 2.3.0
+	 */
+	@Getter
+	public static final class RequestUrlParts {
+
+		/** 归一化的请求 authority。例：{@code parts.getAuthority()}。 */
+		private final String authority;
+
+		/** 归一化的请求路径。例：{@code parts.getRequestPath()}。 */
+		private final String requestPath;
+
+		private RequestUrlParts(String authority, String requestPath) {
+			this.authority = authority;
+			this.requestPath = requestPath;
+		}
+
 	}
 
 	/**

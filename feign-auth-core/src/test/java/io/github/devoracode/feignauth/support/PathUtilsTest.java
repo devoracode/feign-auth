@@ -113,6 +113,26 @@ class PathUtilsTest {
 	}
 
 	@Test
+	void parsesHttpRequestUrlWithNormalizedAuthorityAndPath() {
+		PathUtils.RequestUrlParts parts =
+				PathUtils.parseHttpUrl("https://API.Example.COM/api//orders/?x=1");
+		assertThat(parts.getAuthority()).isEqualTo("https://api.example.com:443");
+		assertThat(parts.getRequestPath()).isEqualTo("/api/orders");
+
+		assertThat(PathUtils.parseHttpUrl("https://api.example.com").getRequestPath()).isEqualTo("/");
+		assertThat(PathUtils.parseHttpUrl("http://localhost").getAuthority()).isEqualTo("http://localhost:80");
+		assertThat(PathUtils.parseHttpUrl("http://localhost:8080/api").getAuthority())
+				.isEqualTo("http://localhost:8080");
+
+		// 请求侧只接受带主机的 http(s) 绝对地址；失败统一返回 null，调用方无需再包 try/catch
+		assertThat(PathUtils.parseHttpUrl("ftp://api.example.com/x")).isNull();
+		assertThat(PathUtils.parseHttpUrl("orders")).isNull();
+		assertThat(PathUtils.parseHttpUrl("http://exa mple.com/v1")).isNull();
+		assertThat(PathUtils.parseHttpUrl("   ")).isNull();
+		assertThat(PathUtils.parseHttpUrl(null)).isNull();
+	}
+
+	@Test
 	void parseBaseUrlAgreesWithBothSingleValueWrappers() {
 		List<String> urls = Arrays.asList("https://api.example.com/v1/", "https://API.example.com:443/",
 				"http://localhost", "http://localhost:8080/x", "orders", "my-service", "   ", null,

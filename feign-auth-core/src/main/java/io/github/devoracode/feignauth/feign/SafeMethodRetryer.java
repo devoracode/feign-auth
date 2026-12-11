@@ -56,7 +56,7 @@ final class SafeMethodRetryer implements Retryer {
 			throw exception;
 		}
 
-		UrlParts resolvedRequest = resolveRequest(request);
+		PathUtils.RequestUrlParts resolvedRequest = resolveRequest(request);
 		if (resolvedRequest == null) {
 			throw exception;
 		}
@@ -81,9 +81,9 @@ final class SafeMethodRetryer implements Retryer {
 		this.delegate.continueOrPropagate(exception);
 	}
 
-	private ResolvedService resolveService(UrlParts resolvedRequest) {
+	private ResolvedService resolveService(PathUtils.RequestUrlParts resolvedRequest) {
 		try {
-			return this.serviceMatcher.match(resolvedRequest.getBaseUrl(), resolvedRequest.getRequestPath());
+			return this.serviceMatcher.match(resolvedRequest.getAuthority(), resolvedRequest.getRequestPath());
 		}
 		catch (RuntimeException ex) {
 			// 重试路由失败不能覆盖真正需要传播的 RetryableException。
@@ -91,13 +91,8 @@ final class SafeMethodRetryer implements Retryer {
 		}
 	}
 
-	private static UrlParts resolveRequest(Request request) {
-		try {
-			return UrlParts.parse(request.url());
-		}
-		catch (RuntimeException ex) {
-			return null;
-		}
+	private static PathUtils.RequestUrlParts resolveRequest(Request request) {
+		return PathUtils.parseHttpUrl(request.url());
 	}
 
 	/**

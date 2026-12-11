@@ -30,13 +30,13 @@ class RequestUrlConsistencyTest {
 	@Test
 	void plainTargetAndMethodPath() {
 		assertBothSidesAgree("https://api.example.com", "/api/orders/1",
-				"https://api.example.com", "/api/orders/1");
+				"https://api.example.com:443", "/api/orders/1");
 	}
 
 	@Test
 	void targetWithTrailingSlash() {
 		assertBothSidesAgree("https://api.example.com/", "/api/orders/1",
-				"https://api.example.com", "/api/orders/1");
+				"https://api.example.com:443", "/api/orders/1");
 	}
 
 	@Test
@@ -44,13 +44,13 @@ class RequestUrlConsistencyTest {
 		// Feign 把 base-url 的路径段拼进最终 URL，两侧都必须把它留在 requestPath 里，
 		// 由 ServiceMatcher 按配置剥外层前缀
 		assertBothSidesAgree("https://api.example.com/v1", "/api/orders/1",
-				"https://api.example.com", "/v1/api/orders/1");
+				"https://api.example.com:443", "/v1/api/orders/1");
 	}
 
 	@Test
 	void targetBasePathWithTrailingSlash() {
 		assertBothSidesAgree("https://api.example.com/v1/", "/api/orders/1",
-				"https://api.example.com", "/v1/api/orders/1");
+				"https://api.example.com:443", "/v1/api/orders/1");
 	}
 
 	@Test
@@ -65,26 +65,26 @@ class RequestUrlConsistencyTest {
 	@Test
 	void methodPathWithRepeatedSlashes() {
 		assertBothSidesAgree("https://api.example.com", "/api//orders/1",
-				"https://api.example.com", "/api/orders/1");
+				"https://api.example.com:443", "/api/orders/1");
 	}
 
 	@Test
 	void methodPathWithTrailingSlash() {
 		assertBothSidesAgree("https://api.example.com", "/api/orders/",
-				"https://api.example.com", "/api/orders");
+				"https://api.example.com:443", "/api/orders");
 	}
 
 	@Test
 	void methodPathRoot() {
 		assertBothSidesAgree("https://api.example.com", "/",
-				"https://api.example.com", "/");
+				"https://api.example.com:443", "/");
 	}
 
 	@Test
-	void explicitDefaultPortAndHostCaseAreKeptRawOnBothSides() {
-		// 两侧都是原样的 scheme://authority，大小写与显式端口由 ServiceMatcher 的 authority 记忆化负责归一
+	void explicitDefaultPortAndHostCaseAreNormalizedOnBothSides() {
+		// 两侧共用 PathUtils 的 authority 归一化：host 小写、默认端口补全，ServiceMatcher 不再承担差异
 		assertBothSidesAgree("https://API.Example.COM:443", "/api/orders/1",
-				"https://API.Example.COM:443", "/api/orders/1");
+				"https://api.example.com:443", "/api/orders/1");
 	}
 
 	@Test
@@ -97,7 +97,7 @@ class RequestUrlConsistencyTest {
 	void queryStringIsDroppedOnBothSides() {
 		// 最终 URL 带查询串，反向必须与正向一样只留路径段
 		assertBothSidesAgree("https://api.example.com", "/api/orders", "?id=1&tag=a%20b",
-				"https://api.example.com", "/api/orders");
+				"https://api.example.com:443", "/api/orders");
 	}
 
 	private static void assertBothSidesAgree(String targetUrl, String methodPath, String expectedBaseUrl,

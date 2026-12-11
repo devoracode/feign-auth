@@ -10,6 +10,7 @@ import io.github.devoracode.feignauth.autoconfigure.FeignAuthProperties;
 import io.github.devoracode.feignauth.exception.FeignAuthTokenException;
 import io.github.devoracode.feignauth.oauth2.TokenFetcher;
 import io.github.devoracode.feignauth.support.AuthType;
+import io.github.devoracode.feignauth.support.PathUtils;
 import io.github.devoracode.feignauth.support.JsonUtils;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -403,20 +404,17 @@ final class FeignAuthStatusHandler {
 			if (request == null || StringUtils.isBlank(request.url())) {
 				return null;
 			}
-			try {
-				UrlParts urlParts = UrlParts.parse(request.url());
-				return new ResolvedRequest(urlParts.getBaseUrl(), urlParts.getRequestPath());
-			}
-			catch (RuntimeException ex) {
+			PathUtils.RequestUrlParts urlParts = PathUtils.parseHttpUrl(request.url());
+			if (urlParts == null) {
 				// 最终 URL 无法解析（如路径里含未编码的空格/非 ASCII 字面量）时，不能把一次正常的 4xx
 				// 变成解析异常：返回 null 走「未匹配服务」分支，仍会抛出 FeignAuthTokenException，
 				// 只是不做令牌驱逐与重放
 				if (log.isWarnEnabled()) {
-					log.warn("FeignAuth: cannot parse request url '{}' for expired-token check: {}",
-							request.url(), ex.getMessage());
+					log.warn("FeignAuth: cannot parse request url '{}' for expired-token check", request.url());
 				}
 				return null;
 			}
+			return new ResolvedRequest(urlParts.getAuthority(), urlParts.getRequestPath());
 		}
 
 	}

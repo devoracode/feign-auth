@@ -9,6 +9,7 @@ import io.github.devoracode.feignauth.exception.FeignAuthTokenException;
 import io.github.devoracode.feignauth.header.HeaderManager;
 import io.github.devoracode.feignauth.oauth2.TokenFetcher;
 import io.github.devoracode.feignauth.support.AuthType;
+import io.github.devoracode.feignauth.support.PathUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.core.Ordered;
@@ -83,8 +84,8 @@ public class FeignAuthRequestInterceptor implements RequestInterceptor, Ordered 
 
 		String templatePath = template.path();
 		String defaultUrl = UriUtils.isAbsolute(templatePath) ? null : template.feignTarget().url();
-		UrlParts destination = resolveDestination(template, templatePath, defaultUrl);
-		String baseUrl = destination.getBaseUrl();
+		PathUtils.RequestUrlParts destination = resolveDestination(template, templatePath, defaultUrl);
+		String baseUrl = destination.getAuthority();
 		String requestPath = destination.getRequestPath();
 
 		ResolvedService resolved = this.serviceMatcher.match(baseUrl, requestPath);
@@ -137,14 +138,20 @@ public class FeignAuthRequestInterceptor implements RequestInterceptor, Ordered 
 	}
 
 	/** 优先使用绝对目标，否则在模板副本上按 Feign 规则拼接请求地址。 */
-	private static UrlParts resolveDestination(RequestTemplate template, String templatePath, String defaultUrl) {
+	private static PathUtils.RequestUrlParts resolveDestination(RequestTemplate template, String templatePath,
+			String defaultUrl) {
+		String requestUrl;
 		try {
-			String requestUrl = (defaultUrl == null) ? templatePath
+			requestUrl = (defaultUrl == null) ? templatePath
 				: RequestTemplate.from(template).target(defaultUrl).path();
-			return UrlParts.parse(requestUrl);
 		} catch (IllegalArgumentException ex) {
 			throw new FeignAuthConfigurationException("FeignAuth: cannot resolve a valid HTTP(S) request URL");
 		}
+		PathUtils.RequestUrlParts destination = PathUtils.parseHttpUrl(requestUrl);
+		if (destination == null) {
+			throw new FeignAuthConfigurationException("FeignAuth: cannot resolve a valid HTTP(S) request URL");
+		}
+		return destination;
 	}
 
 	/** 应用自定义头并跟踪这次写入的鉴权头及发生变化的头，供后续清理。 */
