@@ -5,6 +5,7 @@ import io.github.devoracode.feignauth.exception.FeignAuthConfigurationException;
 import io.github.devoracode.feignauth.exception.FeignAuthTokenException;
 import io.github.devoracode.feignauth.header.HeaderManager;
 import io.github.devoracode.feignauth.oauth2.TokenResponseBodyReader.ResponseBody;
+import io.github.devoracode.feignauth.support.ClientAuthentication;
 import io.github.devoracode.feignauth.support.HttpTimeouts;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -43,10 +44,6 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 public class OAuth2TokenRequestClient implements AutoCloseable {
-
-	private static final String CLIENT_AUTHENTICATION_BASIC = "basic";
-
-	private static final String CLIENT_AUTHENTICATION_PARAMETERS = "parameters";
 
 	private final CloseableHttpClient httpClient;
 
@@ -178,11 +175,11 @@ public class OAuth2TokenRequestClient implements AutoCloseable {
 	 * （配置路径上的笔误已由 {@link FeignAuthProperties} 启动期拦截）。
 	 */
 	private static boolean credentialsInParameters(FeignAuthProperties.Auth auth, String method) {
-		String mode = StringUtils.trimToEmpty(auth.getClientAuthentication());
-		if (CLIENT_AUTHENTICATION_BASIC.equalsIgnoreCase(mode)) {
+		ClientAuthentication mode = auth.resolvedClientAuthentication();
+		if (mode == ClientAuthentication.BASIC) {
 			return false;
 		}
-		if (CLIENT_AUTHENTICATION_PARAMETERS.equalsIgnoreCase(mode)) {
+		if (mode == ClientAuthentication.PARAMETERS) {
 			return true;
 		}
 		return !"get".equals(method);

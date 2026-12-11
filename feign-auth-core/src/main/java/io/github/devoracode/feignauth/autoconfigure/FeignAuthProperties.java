@@ -2,6 +2,9 @@ package io.github.devoracode.feignauth.autoconfigure;
 
 import io.github.devoracode.feignauth.exception.FeignAuthConfigurationException;
 import io.github.devoracode.feignauth.support.AuthType;
+import io.github.devoracode.feignauth.support.CacheProvider;
+import io.github.devoracode.feignauth.support.ClientAuthentication;
+import io.github.devoracode.feignauth.support.RedisMode;
 import io.github.devoracode.feignauth.support.HttpTimeouts;
 import io.github.devoracode.feignauth.support.PathUtils;
 import feign.Request;
@@ -493,6 +496,15 @@ public class FeignAuthProperties implements InitializingBean {
 		/** 存储与锁的实现，支持 {@code local} 或 {@code redis}。例：{@code cache.setProvider("redis"); cache.getProvider();}。 */
 		private String provider = "local";
 
+		/**
+		 * 解析 {@code provider} 为枚举；空白或未知取值时返回 {@code null}。
+		 * <p>例：{@code cache.setProvider("REDIS"); cache.resolvedProvider();} 返回 {@code CacheProvider.REDIS}。
+		 * @return 对应的缓存实现；无法识别时返回 {@code null}
+		 */
+		public CacheProvider resolvedProvider() {
+			return CacheProvider.from(this.provider);
+		}
+
 		/** 内置 Redis 缓存与锁的配置。例：{@code cache.getRedis().getLockTtlSeconds()}。 */
 		private Redis redis = new Redis();
 
@@ -514,6 +526,20 @@ public class FeignAuthProperties implements InitializingBean {
 
 		/** Redis 缓存与锁的实现，可设为 {@code lua} 或 {@code commands}。 */
 		private String mode = "lua";
+
+		/**
+		 * 解析 {@code mode} 为枚举；空白或未知取值时返回 {@code null}。
+		 * <p>例：{@code redis.setMode("COMMANDS"); redis.resolvedMode();} 返回 {@code RedisMode.COMMANDS}。
+		 * @return 对应的实现方式；无法识别时返回 {@code null}
+		 */
+		public RedisMode resolvedMode() {
+			return RedisMode.from(this.mode);
+		}
+
+		/** 是否使用普通 Redis 命令。 */
+		public boolean usesCommands() {
+			return resolvedMode() == RedisMode.COMMANDS;
+		}
 
 		/** 是否使用普通 Redis 命令。 */
 		public boolean usesCommands() {
@@ -584,6 +610,16 @@ public class FeignAuthProperties implements InitializingBean {
 		 * <p>例：{@code auth.setClientAuthentication("basic"); auth.getClientAuthentication();}。
 		 */
 		private String clientAuthentication = "auto";
+
+		/**
+		 * 解析 {@code client-authentication} 为枚举；空白或未知取值时返回 {@code null}。
+		 * <p>例：{@code auth.setClientAuthentication("BASIC"); auth.resolvedClientAuthentication();}
+		 * 返回 {@code ClientAuthentication.BASIC}。
+		 * @return 对应的认证方式；无法识别时返回 {@code null}
+		 */
+		public ClientAuthentication resolvedClientAuthentication() {
+			return ClientAuthentication.from(this.clientAuthentication);
+		}
 
 		/** OAuth2 令牌的注入头名。例：{@code auth.setTokenHeader("Authorization"); auth.getTokenHeader();}。 */
 		private String tokenHeader = "x-token";
