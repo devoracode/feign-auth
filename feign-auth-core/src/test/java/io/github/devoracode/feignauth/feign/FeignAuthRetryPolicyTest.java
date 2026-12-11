@@ -188,7 +188,8 @@ class FeignAuthRetryPolicyTest {
 		ServiceMatcher matcher = new ServiceMatcher(properties);
 		AtomicInteger attempts = new AtomicInteger();
 		Orders orders = Feign.builder()
-				.requestInterceptor(new FeignAuthRequestInterceptor(matcher, tokenFetcher, new HeaderManager(), properties))
+				.requestInterceptor(new FeignAuthRequestInterceptor(matcher, tokenFetcher,
+						new HeaderManager(), properties))
 				.errorDecoder(new FeignAuthErrorDecoder(matcher, tokenFetcher))
 				.retryer(new SafeMethodRetryer(matcher))
 				.client((request, options) -> {

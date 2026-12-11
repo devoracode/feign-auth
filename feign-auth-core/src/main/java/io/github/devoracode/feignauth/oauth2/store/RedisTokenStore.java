@@ -27,184 +27,184 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class RedisTokenStore implements SharedEvictionTokenStore {
 
-    private static final String TOKEN_SUFFIX = "token:";
+	private static final String TOKEN_SUFFIX = "token:";
 
-    private static final String EVICTION_COOLDOWN_SUFFIX = "eviction-cooldown:";
+	private static final String EVICTION_COOLDOWN_SUFFIX = "eviction-cooldown:";
 
-    private static final DefaultRedisScript<Long> PUT_IF_OWNER = new DefaultRedisScript<>(
-            "if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end "
-            + "redis.call('setex', KEYS[2], ARGV[2], ARGV[3]) return 1", Long.class);
+	private static final DefaultRedisScript<Long> PUT_IF_OWNER = new DefaultRedisScript<>(
+			"if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end "
+			+ "redis.call('setex', KEYS[2], ARGV[2], ARGV[3]) return 1", Long.class);
 
-    // 与读到的值原子比对后才删除：GET 与 DEL 之间别的实例可能已写入新令牌，无条件 DEL 会误删它。
-    // 期望值只传 SHA-1 摘要，令牌明文不进 Redis 命令日志（口径同 RedisLockProvider 的比对解锁）
-    private static final DefaultRedisScript<Long> DELETE_IF_UNCHANGED = new DefaultRedisScript<>(
-            "local v = redis.call('get', KEYS[1]) "
-            + "if v and redis.sha1hex(v) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
-            Long.class);
+	// 与读到的值原子比对后才删除：GET 与 DEL 之间别的实例可能已写入新令牌，无条件 DEL 会误删它。
+	// 期望值只传 SHA-1 摘要，令牌明文不进 Redis 命令日志（口径同 RedisLockProvider 的比对解锁）
+	private static final DefaultRedisScript<Long> DELETE_IF_UNCHANGED = new DefaultRedisScript<>(
+			"local v = redis.call('get', KEYS[1]) "
+			+ "if v and redis.sha1hex(v) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+			Long.class);
 
-    // 按 accessToken 比对后删除：迟到的 401 只应删掉它真正用过的那个令牌。
-    // 值仍是固定类型的 JSON（兼容早期带 @class 的条目），比对的是 accessToken 字段的 SHA-1
-    private static final DefaultRedisScript<Long> DELETE_IF_TOKEN_MATCHES = new DefaultRedisScript<>(
-            "local cooldown = KEYS[2] "
-            + "if cooldown and redis.call('exists', cooldown) == 1 then return 2 end "
-            + "local v = redis.call('get', KEYS[1]) "
-            + "if not v then return 0 end "
-            + "if ARGV[1] ~= '' then "
-            + "  local ok, t = pcall(cjson.decode, v) "
-            + "  if not ok or type(t) ~= 'table' or type(t.accessToken) ~= 'string' "
-            + "      or redis.sha1hex(t.accessToken) ~= ARGV[1] then return 0 end "
-            + "end "
-            + "if cooldown then redis.call('psetex', cooldown, ARGV[2], '1') end "
-            + "return redis.call('del', KEYS[1])",
-            Long.class);
+	// 按 accessToken 比对后删除：迟到的 401 只应删掉它真正用过的那个令牌。
+	// 值仍是固定类型的 JSON（兼容早期带 @class 的条目），比对的是 accessToken 字段的 SHA-1
+	private static final DefaultRedisScript<Long> DELETE_IF_TOKEN_MATCHES = new DefaultRedisScript<>(
+			"local cooldown = KEYS[2] "
+			+ "if cooldown and redis.call('exists', cooldown) == 1 then return 2 end "
+			+ "local v = redis.call('get', KEYS[1]) "
+			+ "if not v then return 0 end "
+			+ "if ARGV[1] ~= '' then "
+			+ "  local ok, t = pcall(cjson.decode, v) "
+			+ "  if not ok or type(t) ~= 'table' or type(t.accessToken) ~= 'string' "
+			+ "      or redis.sha1hex(t.accessToken) ~= ARGV[1] then return 0 end "
+			+ "end "
+			+ "if cooldown then redis.call('psetex', cooldown, ARGV[2], '1') end "
+			+ "return redis.call('del', KEYS[1])",
+			Long.class);
 
-    private final StringRedisTemplate redisTemplate;
+	private final StringRedisTemplate redisTemplate;
 
-    private final String keyPrefix;
+	private final String keyPrefix;
 
-    public RedisTokenStore(RedisConnectionFactory connectionFactory, FeignAuthProperties.Redis redis) {
-        this(new StringRedisTemplate(connectionFactory), redis);
-    }
+	public RedisTokenStore(RedisConnectionFactory connectionFactory, FeignAuthProperties.Redis redis) {
+		this(new StringRedisTemplate(connectionFactory), redis);
+	}
 
-    public RedisTokenStore(StringRedisTemplate redisTemplate, FeignAuthProperties.Redis redis) {
-        this.redisTemplate = redisTemplate;
-        this.keyPrefix = redis.getKeyPrefix();
-    }
+	public RedisTokenStore(StringRedisTemplate redisTemplate, FeignAuthProperties.Redis redis) {
+		this.redisTemplate = redisTemplate;
+		this.keyPrefix = redis.getKeyPrefix();
+	}
 
-    /** 包内可见，供单元测试校验模板装配。 */
-    StringRedisTemplate getRedisTemplate() {
-        return this.redisTemplate;
-    }
+	/** 包内可见，供单元测试校验模板装配。 */
+	StringRedisTemplate getRedisTemplate() {
+		return this.redisTemplate;
+	}
 
-    /**
-     * {@inheritDoc}
-     * <p>Redis 按键 TTL 清理过期数据；读取到已过期或无法反序列化的条目时，仅当键里仍是本次读到的
-     * 那个值才删除并返回 null，避免误删其他实例在 GET 与 DEL 之间写入的新令牌。
-     */
-    @Override
-    public OAuth2AccessToken get(String key) {
-        String fullKey = tokenKey(key);
-        String value;
-        try {
-            value = redisTemplate.opsForValue().get(fullKey);
-        }
-        catch (SerializationException ex) {
-            // 模板层反序列化失败时拿不到原始值做比对，贸然删除会误伤并发写入的新令牌
-            log.warn("FeignAuth [redis-store] cannot read key '{}' ({}), leaving it to expire",
-                    fullKey, ex.getClass().getSimpleName());
-            return null;
-        }
-        if (value == null || value.isEmpty()) {
-            return null;
-        }
+	/**
+	 * {@inheritDoc}
+	 * <p>Redis 按键 TTL 清理过期数据；读取到已过期或无法反序列化的条目时，仅当键里仍是本次读到的
+	 * 那个值才删除并返回 null，避免误删其他实例在 GET 与 DEL 之间写入的新令牌。
+	 */
+	@Override
+	public OAuth2AccessToken get(String key) {
+		String fullKey = tokenKey(key);
+		String value;
+		try {
+			value = redisTemplate.opsForValue().get(fullKey);
+		}
+		catch (SerializationException ex) {
+			// 模板层反序列化失败时拿不到原始值做比对，贸然删除会误伤并发写入的新令牌
+			log.warn("FeignAuth [redis-store] cannot read key '{}' ({}), leaving it to expire",
+					fullKey, ex.getClass().getSimpleName());
+			return null;
+		}
+		if (value == null || value.isEmpty()) {
+			return null;
+		}
 
-        OAuth2AccessToken token;
-        try {
-            token = JsonUtils.fromJson(value, OAuth2AccessToken.class);
-        }
-        catch (IllegalArgumentException ex) {
-            // 坏值（非法 JSON/旧格式/其他业务的 JSON）会让每次请求都静默重新拉取令牌，
-            // 比对后删除，再由 put 以正确格式覆盖
-            Throwable cause = ex.getCause();
-            String errorType = (cause == null ? ex : cause).getClass().getSimpleName();
-            log.warn("FeignAuth [redis-store] cannot deserialize key '{}' ({}), attempting conditional cleanup",
-                    fullKey, errorType);
-            deleteIfUnchanged(fullKey, value);
-            return null;
-        }
-        if (token != null && token.isExpired()) {
-            deleteIfUnchanged(fullKey, value);
-            return null;
-        }
-        return token;
-    }
+		OAuth2AccessToken token;
+		try {
+			token = JsonUtils.fromJson(value, OAuth2AccessToken.class);
+		}
+		catch (IllegalArgumentException ex) {
+			// 坏值（非法 JSON/旧格式/其他业务的 JSON）会让每次请求都静默重新拉取令牌，
+			// 比对后删除，再由 put 以正确格式覆盖
+			Throwable cause = ex.getCause();
+			String errorType = (cause == null ? ex : cause).getClass().getSimpleName();
+			log.warn("FeignAuth [redis-store] cannot deserialize key '{}' ({}), attempting conditional cleanup",
+					fullKey, errorType);
+			deleteIfUnchanged(fullKey, value);
+			return null;
+		}
+		if (token != null && token.isExpired()) {
+			deleteIfUnchanged(fullKey, value);
+			return null;
+		}
+		return token;
+	}
 
-    /**
-     * {@inheritDoc}
-     * <p>写入令牌 JSON 并同步设置 Redis 键 TTL；不合法的非正 TTL 按 1 秒处理。
-     */
-    @Override
-    public void put(String key, OAuth2AccessToken token) {
-        // SETEX 拒绝 ttl <= 0，因此回退到最短的合法过期时间
-        long ttl = Math.max(1L, token.getTtl());
-        redisTemplate.opsForValue().set(tokenKey(key), JsonUtils.toJson(token), ttl, TimeUnit.SECONDS);
-    }
+	/**
+	 * {@inheritDoc}
+	 * <p>写入令牌 JSON 并同步设置 Redis 键 TTL；不合法的非正 TTL 按 1 秒处理。
+	 */
+	@Override
+	public void put(String key, OAuth2AccessToken token) {
+		// SETEX 拒绝 ttl <= 0，因此回退到最短的合法过期时间
+		long ttl = Math.max(1L, token.getTtl());
+		redisTemplate.opsForValue().set(tokenKey(key), JsonUtils.toJson(token), ttl, TimeUnit.SECONDS);
+	}
 
-    @Override
-    public boolean putIfOwner(String key, OAuth2AccessToken token, String lockKey, String owner) {
-        Long written = redisTemplate.execute(PUT_IF_OWNER, Arrays.asList(lockKey, tokenKey(key)),
-                owner, Long.toString(Math.max(1L, token.getTtl())), JsonUtils.toJson(token));
-        return Long.valueOf(1L).equals(written);
-    }
+	@Override
+	public boolean putIfOwner(String key, OAuth2AccessToken token, String lockKey, String owner) {
+		Long written = redisTemplate.execute(PUT_IF_OWNER, Arrays.asList(lockKey, tokenKey(key)),
+				owner, Long.toString(Math.max(1L, token.getTtl())), JsonUtils.toJson(token));
+		return Long.valueOf(1L).equals(written);
+	}
 
-    /** {@inheritDoc} */
-    @Override
-    public boolean remove(String key) {
-        // 与 RedisLockProvider 一致的兜底：模板由使用方注入，Boolean 结果可能为 null，拆箱前挡掉
-        return Boolean.TRUE.equals(redisTemplate.delete(tokenKey(key)));
-    }
+	/** {@inheritDoc} */
+	@Override
+	public boolean remove(String key) {
+		// 与 RedisLockProvider 一致的兜底：模板由使用方注入，Boolean 结果可能为 null，拆箱前挡掉
+		return Boolean.TRUE.equals(redisTemplate.delete(tokenKey(key)));
+	}
 
-    /**
-     * {@inheritDoc}
-     * <p>Lua 脚本内比对 accessToken 后删除：缓存里已是别的令牌（被并发刷新）时不动它。
-     */
-    @Override
-    public boolean remove(String key, String expectedAccessToken) {
-        if (expectedAccessToken == null) {
-            return remove(key);
-        }
-        Long deleted = redisTemplate.execute(DELETE_IF_TOKEN_MATCHES,
-                Collections.singletonList(tokenKey(key)), sha1Hex(expectedAccessToken));
-        return Long.valueOf(1L).equals(deleted);
-    }
+	/**
+	 * {@inheritDoc}
+	 * <p>Lua 脚本内比对 accessToken 后删除：缓存里已是别的令牌（被并发刷新）时不动它。
+	 */
+	@Override
+	public boolean remove(String key, String expectedAccessToken) {
+		if (expectedAccessToken == null) {
+			return remove(key);
+		}
+		Long deleted = redisTemplate.execute(DELETE_IF_TOKEN_MATCHES,
+				Collections.singletonList(tokenKey(key)), sha1Hex(expectedAccessToken));
+		return Long.valueOf(1L).equals(deleted);
+	}
 
-    @Override
-    public EvictionResult evict(String key, String expectedAccessToken, long cooldownMillis) {
-        String tokenKey = tokenKey(key);
-        String expectedHash = expectedAccessToken == null ? "" : sha1Hex(expectedAccessToken);
-        Long result = redisTemplate.execute(DELETE_IF_TOKEN_MATCHES,
-                Arrays.asList(tokenKey, cooldownKey(key, tokenKey)),
-                expectedHash,
-                Long.toString(cooldownMillis));
-        if (Long.valueOf(1L).equals(result)) {
-            return EvictionResult.EVICTED;
-        }
-        if (Long.valueOf(2L).equals(result)) {
-            return EvictionResult.SUPPRESSED;
-        }
-        if (Long.valueOf(0L).equals(result)) {
-            return EvictionResult.NOT_REMOVED;
-        }
-        throw new IllegalStateException("Unexpected Redis token eviction result: " + result);
-    }
+	@Override
+	public EvictionResult evict(String key, String expectedAccessToken, long cooldownMillis) {
+		String tokenKey = tokenKey(key);
+		String expectedHash = expectedAccessToken == null ? "" : sha1Hex(expectedAccessToken);
+		Long result = redisTemplate.execute(DELETE_IF_TOKEN_MATCHES,
+				Arrays.asList(tokenKey, cooldownKey(key, tokenKey)),
+				expectedHash,
+				Long.toString(cooldownMillis));
+		if (Long.valueOf(1L).equals(result)) {
+			return EvictionResult.EVICTED;
+		}
+		if (Long.valueOf(2L).equals(result)) {
+			return EvictionResult.SUPPRESSED;
+		}
+		if (Long.valueOf(0L).equals(result)) {
+			return EvictionResult.NOT_REMOVED;
+		}
+		throw new IllegalStateException("Unexpected Redis token eviction result: " + result);
+	}
 
-    final String tokenKey(String key) {
-        return keyPrefix + TOKEN_SUFFIX + key;
-    }
+	final String tokenKey(String key) {
+		return keyPrefix + TOKEN_SUFFIX + key;
+	}
 
-    final String cooldownKey(String key, String tokenKey) {
-        return RedisKeySlots.colocatedKey(keyPrefix, EVICTION_COOLDOWN_SUFFIX, key, tokenKey);
-    }
+	final String cooldownKey(String key, String tokenKey) {
+		return RedisKeySlots.colocatedKey(keyPrefix, EVICTION_COOLDOWN_SUFFIX, key, tokenKey);
+	}
 
-    /** 仅当键里仍是本次读到的值时才删除。 */
-    boolean deleteIfUnchanged(String fullKey, String value) {
-        return Long.valueOf(1L).equals(redisTemplate.execute(DELETE_IF_UNCHANGED,
-                Collections.singletonList(fullKey), sha1Hex(value)));
-    }
+	/** 仅当键里仍是本次读到的值时才删除。 */
+	boolean deleteIfUnchanged(String fullKey, String value) {
+		return Long.valueOf(1L).equals(redisTemplate.execute(DELETE_IF_UNCHANGED,
+				Collections.singletonList(fullKey), sha1Hex(value)));
+	}
 
-    /** SHA-1 十六进制摘要；期望值不进 Redis 命令日志，故不直接传令牌明文。 */
-    private static String sha1Hex(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-1").digest(value.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(digest.length * 2);
-            for (byte b : digest) {
-                hex.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
-            }
-            return hex.toString();
-        }
-        catch (NoSuchAlgorithmException ex) {
-            // SHA-1 是 JDK 必须实现的算法
-            throw new IllegalStateException("SHA-1 not available", ex);
-        }
-    }
+	/** SHA-1 十六进制摘要；期望值不进 Redis 命令日志，故不直接传令牌明文。 */
+	private static String sha1Hex(String value) {
+		try {
+			byte[] digest = MessageDigest.getInstance("SHA-1").digest(value.getBytes(StandardCharsets.UTF_8));
+			StringBuilder hex = new StringBuilder(digest.length * 2);
+			for (byte b : digest) {
+				hex.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+			}
+			return hex.toString();
+		}
+		catch (NoSuchAlgorithmException ex) {
+			// SHA-1 是 JDK 必须实现的算法
+			throw new IllegalStateException("SHA-1 not available", ex);
+		}
+	}
 }

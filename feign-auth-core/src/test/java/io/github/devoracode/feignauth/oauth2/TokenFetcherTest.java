@@ -200,8 +200,10 @@ class TokenFetcherTest {
 		TokenFetcher tokenFetcher = createTokenFetcher(properties, tokenStore);
 
 		// 请求用的正是缓存里那个令牌：按值驱逐成功，冷却起算
-		assertThat(tokenFetcher.invalidateToken("svc", "/api/x", "used")).isEqualTo(TokenFetcher.EvictionOutcome.EVICTED);
-		assertThat(tokenFetcher.invalidateToken("svc", "/api/x", "used")).isEqualTo(TokenFetcher.EvictionOutcome.SUPPRESSED);
+		assertThat(tokenFetcher.invalidateToken("svc", "/api/x", "used"))
+				.isEqualTo(TokenFetcher.EvictionOutcome.EVICTED);
+		assertThat(tokenFetcher.invalidateToken("svc", "/api/x", "used"))
+				.isEqualTo(TokenFetcher.EvictionOutcome.SUPPRESSED);
 	}
 
 	@Test

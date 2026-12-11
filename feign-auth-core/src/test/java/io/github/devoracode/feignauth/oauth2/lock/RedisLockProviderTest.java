@@ -62,7 +62,8 @@ class RedisLockProviderTest {
 			return callback.doInRedis(mock(RedisClusterConnection.class));
 		});
 		when(this.redisTemplate.opsForValue()).thenReturn(this.valueOperations);
-		when(this.valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class))).thenReturn(true);
+		when(this.valueOperations.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class)))
+				.thenReturn(true);
 
 		this.provider.executeWithOwner("svc:client", (lockKey, owner) -> {
 			assertThat(SlotHash.getSlot(lockKey)).isEqualTo(SlotHash.getSlot("feign-auth:token:svc:client"));

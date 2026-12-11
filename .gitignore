@@ -28,6 +28,7 @@ target
 .*/
 .*
 !.gitignore
+!.gitattributes
 !.github
 docs/
 CHANGELOG.md

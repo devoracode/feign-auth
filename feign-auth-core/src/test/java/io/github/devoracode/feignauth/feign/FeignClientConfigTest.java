@@ -70,7 +70,8 @@ class FeignClientConfigTest {
 	void matchesWhenConfiguredBaseUrlCarriesPathAndTargetInterpolatesIt() {
 		FeignAuthProperties properties = new FeignAuthProperties();
 		properties.setServices(new LinkedHashMap<>());
-		properties.getServices().put("orders", apiKeyService("https://api.service-d.com/v1", "sk-orders", "/api/orders"));
+		properties.getServices().put("orders",
+				apiKeyService("https://api.service-d.com/v1", "sk-orders", "/api/orders"));
 
 		FeignAuthRequestInterceptor interceptor = interceptor(properties);
 
@@ -83,7 +84,8 @@ class FeignClientConfigTest {
 	void matchesIgnoringDefaultPortAndHostCase() {
 		FeignAuthProperties properties = new FeignAuthProperties();
 		properties.setServices(new LinkedHashMap<>());
-		properties.getServices().put("orders", apiKeyService("https://API.Service-D.com:443", "sk-orders", "/api/orders"));
+		properties.getServices().put("orders",
+				apiKeyService("https://API.Service-D.com:443", "sk-orders", "/api/orders"));
 
 		FeignAuthRequestInterceptor interceptor = interceptor(properties);
 
@@ -97,7 +99,8 @@ class FeignClientConfigTest {
 	void doesNotMatchWhenRequestPathFallsOutsideConfiguredBasePath() {
 		FeignAuthProperties properties = new FeignAuthProperties();
 		properties.setServices(new LinkedHashMap<>());
-		properties.getServices().put("orders", apiKeyService("https://api.service-d.com/v1", "sk-orders", "/api/orders"));
+		properties.getServices().put("orders",
+				apiKeyService("https://api.service-d.com/v1", "sk-orders", "/api/orders"));
 
 		FeignAuthRequestInterceptor interceptor = interceptor(properties);
 

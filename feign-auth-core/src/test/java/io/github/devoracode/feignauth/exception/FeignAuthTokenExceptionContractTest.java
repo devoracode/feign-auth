@@ -108,7 +108,8 @@ class FeignAuthTokenExceptionContractTest {
 
 	private static Response response(int status, String body) {
 		Request request = Request.create(Request.HttpMethod.GET, "https://api.service-a.com/api/measure/read/1",
-				Collections.<String, Collection<String>>emptyMap(), null, StandardCharsets.UTF_8, new RequestTemplate());
+				Collections.<String, Collection<String>>emptyMap(), null, StandardCharsets.UTF_8,
+				new RequestTemplate());
 		return Response.builder()
 				.status(status)
 				.reason("test")

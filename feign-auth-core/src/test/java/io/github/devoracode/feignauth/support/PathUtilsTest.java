@@ -65,11 +65,15 @@ class PathUtilsTest {
 
 	@Test
 	void normalizesAuthorityWithDefaultPortsAndLowercase() {
-		assertThat(PathUtils.normalizeBaseUrlAuthority("https://API.example.com")).isEqualTo("https://api.example.com:443");
-		assertThat(PathUtils.normalizeBaseUrlAuthority("https://api.example.com:443/")).isEqualTo("https://api.example.com:443");
+		assertThat(PathUtils.normalizeBaseUrlAuthority("https://API.example.com"))
+				.isEqualTo("https://api.example.com:443");
+		assertThat(PathUtils.normalizeBaseUrlAuthority("https://api.example.com:443/"))
+				.isEqualTo("https://api.example.com:443");
 		assertThat(PathUtils.normalizeBaseUrlAuthority("http://localhost")).isEqualTo("http://localhost:80");
-		assertThat(PathUtils.normalizeBaseUrlAuthority("https://api.example.com/v1")).isEqualTo("https://api.example.com:443");
-		assertThat(PathUtils.normalizeBaseUrlAuthority("https://api.example.com:8443")).isEqualTo("https://api.example.com:8443");
+		assertThat(PathUtils.normalizeBaseUrlAuthority("https://api.example.com/v1"))
+				.isEqualTo("https://api.example.com:443");
+		assertThat(PathUtils.normalizeBaseUrlAuthority("https://api.example.com:8443"))
+				.isEqualTo("https://api.example.com:8443");
 		assertThat(PathUtils.normalizeBaseUrlAuthority("my-service")).isNull();
 		assertThat(PathUtils.normalizeBaseUrlAuthority(null)).isNull();
 	}

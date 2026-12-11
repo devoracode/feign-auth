@@ -43,7 +43,8 @@ class OAuth2TokenResponseParserTest {
 
 	@Test
 	void prefersShallowerExpiresInFieldWhenSearchingLayerByLayer() {
-		String body = "{\"data\":{\"expires_in\":300},\"result\":{\"expires_in\":600},\"access_token\":\"token-value\"}";
+		String body = "{\"data\":{\"expires_in\":300},\"result\":{\"expires_in\":600},"
+				+ "\"access_token\":\"token-value\"}";
 		OAuth2AccessToken accessToken = this.parser.parse(200, body, 0L, null, null);
 
 		long ttlMillis = accessToken.getExpireAt() - System.currentTimeMillis();
@@ -254,7 +255,8 @@ class OAuth2TokenResponseParserTest {
 		assertThatThrownBy(() -> this.parser.parse(200, "{\"data\":{\"other\":\"t\"}}", 60L, "data.token", 3600L))
 				.isInstanceOf(FeignAuthTokenException.class)
 				.hasMessage("Token field 'data.token' not found or blank in response");
-		assertThatThrownBy(() -> this.parser.parse(200, "{\"data\":{\"token\":{\"t\":\"v\"}}}", 60L, "data.token", 3600L))
+		assertThatThrownBy(() -> this.parser.parse(200,
+				"{\"data\":{\"token\":{\"t\":\"v\"}}}", 60L, "data.token", 3600L))
 				.isInstanceOf(FeignAuthTokenException.class)
 				.hasMessage("Token field 'data.token' not found or blank in response");
 	}
@@ -280,7 +282,8 @@ class OAuth2TokenResponseParserTest {
 	@ParameterizedTest
 	@ValueSource(strings = {"null", "true", "false"})
 	void defaultTokenFieldsSkipNullAndBooleanValues(String invalidValue) {
-		String body = "{\"access_token\":" + invalidValue + ",\"accessToken\":\"second-token\",\"token\":\"third-token\"}";
+		String body = "{\"access_token\":" + invalidValue
+				+ ",\"accessToken\":\"second-token\",\"token\":\"third-token\"}";
 
 		assertThat(this.parser.parse(200, body, 60L, null, null).getAccessToken()).isEqualTo("second-token");
 	}

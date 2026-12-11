@@ -36,7 +36,8 @@ class FeignAuthPropertiesTest {
 				.orElseThrow(IllegalStateException::new);
 		properties.afterPropertiesSet();
 
-		assertThat(properties.getServices()).containsKeys("measure", "measure-2", "psr", "ast", "cons", "cons2", "cons3");
+		assertThat(properties.getServices()).containsKeys(
+				"measure", "measure-2", "psr", "ast", "cons", "cons2", "cons3");
 
 		// 全局项现在直接挂在 feign-auth 下，缩进写错会静默绑不上并保持默认值
 		assertThat(properties.getCache().getProvider()).isEqualTo("redis");
@@ -54,7 +55,8 @@ class FeignAuthPropertiesTest {
 		assertThat(measureAuth.getRequestFields().getGrantType()).isEqualTo("grantType");
 		assertThat(measureAuth.getClients()).hasSize(2);
 		assertThat(measureAuth.getClients().get(0).getId()).isEqualTo("xxxxxxeeeee");
-		assertThat(measureAuth.getClients().get(0).getPathPrefixes()).containsExactly("/api/measure/event", "/api/measure/event2");
+		assertThat(measureAuth.getClients().get(0).getPathPrefixes()).containsExactly(
+				"/api/measure/event", "/api/measure/event2");
 		assertThat(measureAuth.getClients().get(1).isDefaultClient()).isTrue();
 
 		FeignAuthProperties.Auth consAuth = properties.getServices().get("cons").getAuth();

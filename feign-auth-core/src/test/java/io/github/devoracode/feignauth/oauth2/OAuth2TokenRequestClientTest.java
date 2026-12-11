@@ -738,7 +738,8 @@ class OAuth2TokenRequestClientTest {
 
 	private static FaultyCloseResponse tokenResponse(int status) {
 		FaultyCloseResponse response = new FaultyCloseResponse(status);
-		response.setEntity(new StringEntity("{\"access_token\":\"t\",\"expires_in\":600}", ContentType.APPLICATION_JSON));
+		response.setEntity(new StringEntity("{\"access_token\":\"t\",\"expires_in\":600}",
+				ContentType.APPLICATION_JSON));
 		return response;
 	}
 

@@ -54,7 +54,8 @@ final class TokenRequestContentTypeResolver {
 			contentType = null;
 		}
 		if (contentType == null) {
-			throw new FeignAuthConfigurationException("Invalid Content-Type in token-request-headers: '" + configured + "'");
+			throw new FeignAuthConfigurationException(
+					"Invalid Content-Type in token-request-headers: '" + configured + "'");
 		}
 		String mimeType = contentType.getMimeType().toLowerCase(Locale.ROOT);
 		boolean json = mimeType.endsWith("/json") || mimeType.endsWith("+json");

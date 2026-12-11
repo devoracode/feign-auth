@@ -101,7 +101,8 @@ class FeignAuthAutoConfigurationTest {
 				.withBean(RedisConnectionFactory.class, () -> mock(RedisConnectionFactory.class))
 				.run(context -> {
 					assertThat(context).hasFailed();
-					assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(FeignAuthConfigurationException.class)
+					assertThat(context.getStartupFailure())
+							.hasRootCauseInstanceOf(FeignAuthConfigurationException.class)
 							.hasStackTraceContaining("feign-auth.cache.redis.mode=unknown");
 				});
 	}

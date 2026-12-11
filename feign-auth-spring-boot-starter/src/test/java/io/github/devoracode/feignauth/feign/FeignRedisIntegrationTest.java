@@ -151,8 +151,10 @@ class FeignRedisIntegrationTest {
 			assertThat(tokenRequests).containsExactly("POST /token [Basic " + encodedCredentials + "]");
 			assertThat(lockObserved.get()).as("Redis lock held during token fetch").isTrue();
 			assertThat(redis.hasKey(ordersLockKey)).as("Redis lock released after token fetch").isFalse();
-			assertThat(store.get(ORDERS_CACHE_KEY)).extracting(OAuth2AccessToken::getAccessToken).isEqualTo(FRESH_TOKEN);
-			assertThat(store.get(FALLBACK_CACHE_KEY)).extracting(OAuth2AccessToken::getAccessToken).isEqualTo(FALLBACK_TOKEN);
+			assertThat(store.get(ORDERS_CACHE_KEY)).extracting(OAuth2AccessToken::getAccessToken)
+					.isEqualTo(FRESH_TOKEN);
+			assertThat(store.get(FALLBACK_CACHE_KEY)).extracting(OAuth2AccessToken::getAccessToken)
+					.isEqualTo(FALLBACK_TOKEN);
 			assertThat(redis.getExpire(ordersTokenKey, TimeUnit.SECONDS)).isBetween(480L, 540L);
 			if (context.getBean(FeignAuthProperties.class).getCache().getRedis().usesCommands()) {
 				assertThat(context.getBean(LockProvider.class)).isExactlyInstanceOf(RedisCommandLockProvider.class);
@@ -228,7 +230,8 @@ class FeignRedisIntegrationTest {
 			String tokenKey = prefix + "token:svc:client";
 			try {
 				// 缓存里已是 new-token：迟到 401 携带的 old-token 不得删掉它
-				redis.opsForValue().set(tokenKey, "{\"accessToken\":\"new-token\",\"ttl\":300,\"expireAt\":4102444800000}",
+				redis.opsForValue().set(tokenKey,
+						"{\"accessToken\":\"new-token\",\"ttl\":300,\"expireAt\":4102444800000}",
 						300, TimeUnit.SECONDS);
 				assertThat(store.remove("svc:client", "old-token")).isFalse();
 				assertThat(redis.hasKey(tokenKey)).isTrue();

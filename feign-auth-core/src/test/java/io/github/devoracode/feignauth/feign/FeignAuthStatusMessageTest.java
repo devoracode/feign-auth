@@ -77,7 +77,8 @@ class FeignAuthStatusMessageTest {
 		for (int status : new int[] { 400, 402, 418, 422, 451, 499 }) {
 			assertThat(messageOf(handler.handle("OrderClient#get", response(status, BASE_URL + "/api/orders/1"))))
 					.as("status " + status)
-					.isEqualTo("FeignAuth: service 'orders' returned " + status + ", request failed on the remote side");
+					.isEqualTo("FeignAuth: service 'orders' returned " + status
+							+ ", request failed on the remote side");
 		}
 	}
 
@@ -95,7 +96,8 @@ class FeignAuthStatusMessageTest {
 	void unmatchedServiceIsReportedAsUnknownName() {
 		FeignAuthStatusHandler handler = handlerWith("orders", apiKeyService("orders", BASE_URL, "/api/orders"));
 
-		assertThat(messageOf(handler.handle("OrderClient#get", response(403, "https://other.example.com/api/orders/1"))))
+		assertThat(messageOf(handler.handle("OrderClient#get",
+				response(403, "https://other.example.com/api/orders/1"))))
 				.isEqualTo("FeignAuth: service 'unknown' returned 403,"
 						+ " the remote service explicitly rejected this request");
 	}
@@ -139,7 +141,8 @@ class FeignAuthStatusMessageTest {
 	@Test
 	void evictedTokenMessageDoesNotPromiseAReplay() {
 		TokenFetcher tokenFetcher = mock(TokenFetcher.class);
-		when(tokenFetcher.invalidateToken(anyString(), anyString(), any())).thenReturn(TokenFetcher.EvictionOutcome.EVICTED);
+		when(tokenFetcher.invalidateToken(anyString(), anyString(), any()))
+				.thenReturn(TokenFetcher.EvictionOutcome.EVICTED);
 		CountingBody body = paddedBody("unauthorized", MAX_ERROR_BODY_BYTES * 2);
 
 		Exception exception = handler("measure", oauth2Service("measure", BASE_URL, "/api/measure"), tokenFetcher)
@@ -153,14 +156,16 @@ class FeignAuthStatusMessageTest {
 		assertThat(retryAfter).isNotNull();
 		long retryAfterMillis = retryAfter instanceof Date ? ((Date) retryAfter).getTime() : ((Long) retryAfter);
 		assertThat(retryAfterMillis).isLessThanOrEqualTo(System.currentTimeMillis());
-		assertThat(messageOf(exception)).isEqualTo("FeignAuth: service 'measure' returned 401, OAuth2 token cache evicted");
+		assertThat(messageOf(exception)).isEqualTo(
+				"FeignAuth: service 'measure' returned 401, OAuth2 token cache evicted");
 		assertThat(body.bytesRead()).isZero();
 	}
 
 	@Test
 	void suppressedEvictionMessageAnnouncesNoRetry() {
 		TokenFetcher tokenFetcher = mock(TokenFetcher.class);
-		when(tokenFetcher.invalidateToken(anyString(), anyString(), any())).thenReturn(TokenFetcher.EvictionOutcome.SUPPRESSED);
+		when(tokenFetcher.invalidateToken(anyString(), anyString(), any()))
+				.thenReturn(TokenFetcher.EvictionOutcome.SUPPRESSED);
 		CountingBody body = paddedBody("locked", MAX_ERROR_BODY_BYTES * 2);
 
 		Exception exception = handler("measure", oauth2Service("measure", BASE_URL, "/api/measure"), tokenFetcher)
@@ -180,7 +185,8 @@ class FeignAuthStatusMessageTest {
 		FeignAuthProperties.Service service = oauth2Service("measure", BASE_URL, "/api/measure");
 		service.getAuth().setResponseStatusField("code");
 		TokenFetcher tokenFetcher = mock(TokenFetcher.class);
-		when(tokenFetcher.invalidateToken(anyString(), anyString(), any())).thenReturn(TokenFetcher.EvictionOutcome.SUPPRESSED);
+		when(tokenFetcher.invalidateToken(anyString(), anyString(), any()))
+				.thenReturn(TokenFetcher.EvictionOutcome.SUPPRESSED);
 		Response response = responseWithToken(200, BASE_URL + MEASURE_PATH, "x-token", "used-token").toBuilder()
 				.body(EXPIRED_BODY, StandardCharsets.UTF_8).build();
 
@@ -201,7 +207,8 @@ class FeignAuthStatusMessageTest {
 		service.getAuth().setResponseStatusField("code");
 		service.getAuth().getExpiredTokenStatuses().add(10001);
 		TokenFetcher tokenFetcher = mock(TokenFetcher.class);
-		when(tokenFetcher.invalidateToken(anyString(), anyString(), any())).thenReturn(TokenFetcher.EvictionOutcome.SUPPRESSED);
+		when(tokenFetcher.invalidateToken(anyString(), anyString(), any()))
+				.thenReturn(TokenFetcher.EvictionOutcome.SUPPRESSED);
 		Response response = response(200, BASE_URL + MEASURE_PATH).toBuilder()
 				.body("{\"code\":10001}", StandardCharsets.UTF_8).build();
 
@@ -218,7 +225,8 @@ class FeignAuthStatusMessageTest {
 		FeignAuthProperties.Service service = oauth2Service("measure", BASE_URL, "/api/measure");
 		service.getAuth().setResponseStatusField("code");
 		TokenFetcher tokenFetcher = mock(TokenFetcher.class);
-		when(tokenFetcher.invalidateToken(anyString(), anyString(), any())).thenReturn(TokenFetcher.EvictionOutcome.EVICTED);
+		when(tokenFetcher.invalidateToken(anyString(), anyString(), any()))
+				.thenReturn(TokenFetcher.EvictionOutcome.EVICTED);
 		Response response = responseWithToken(200, BASE_URL + MEASURE_PATH, "x-token", "used-token").toBuilder()
 				.body(EXPIRED_BODY, StandardCharsets.UTF_8).build();
 
@@ -374,7 +382,8 @@ class FeignAuthStatusMessageTest {
 		FeignAuthProperties.Service service = oauth2Service("measure", BASE_URL, "/api/measure");
 		service.getAuth().setResponseStatusField("code");
 		TokenFetcher tokenFetcher = mock(TokenFetcher.class);
-		when(tokenFetcher.invalidateToken(anyString(), anyString(), any())).thenReturn(TokenFetcher.EvictionOutcome.EVICTED);
+		when(tokenFetcher.invalidateToken(anyString(), anyString(), any()))
+				.thenReturn(TokenFetcher.EvictionOutcome.EVICTED);
 		CountingBody body = paddedBody(EXPIRED_BODY, MAX_ERROR_BODY_BYTES);
 		Response response = responseWithToken(500, BASE_URL + MEASURE_PATH, "x-token", "used-token")
 				.toBuilder().body(body, null).build();
@@ -430,7 +439,8 @@ class FeignAuthStatusMessageTest {
 		service.getAuth().setResponseStatusField("code");
 		TokenFetcher tokenFetcher = mock(TokenFetcher.class);
 		CountingBody body = paddedBody(EXPIRED_BODY, MAX_ERROR_BODY_BYTES * 2);
-		Response response = response(500, BASE_URL + MEASURE_PATH).toBuilder().body(body, EXPIRED_BODY.length()).build();
+		Response response = response(500, BASE_URL + MEASURE_PATH).toBuilder()
+				.body(body, EXPIRED_BODY.length()).build();
 
 		Exception exception = handler("measure", service, tokenFetcher).handle("MeasureClient#get", response);
 

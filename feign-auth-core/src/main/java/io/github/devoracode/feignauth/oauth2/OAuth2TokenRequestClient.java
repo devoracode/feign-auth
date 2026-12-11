@@ -197,7 +197,8 @@ public class OAuth2TokenRequestClient implements AutoCloseable {
 	private static void applyClientSecretBasic(HttpHeaders headers, FeignAuthProperties.Client client) {
 		if (headers.containsKey(HttpHeaders.AUTHORIZATION)) {
 			if (log.isDebugEnabled()) {
-				log.debug("FeignAuth: token request has Authorization; credentials are not sent as params or Basic auth");
+				log.debug("FeignAuth: token request has Authorization; "
+					+ "credentials are not sent as params or Basic auth");
 			}
 			return;
 		}
