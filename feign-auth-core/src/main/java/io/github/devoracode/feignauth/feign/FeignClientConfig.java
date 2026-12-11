@@ -66,7 +66,7 @@ public class FeignClientConfig {
 	@Bean
 	@ConditionalOnMissingBean(value = ErrorDecoder.class, search = SearchStrategy.CURRENT)
 	public ErrorDecoder feignAuthErrorDecoder() {
-		return new FeignAuthErrorDecoder(this.serviceMatcher, this.tokenFetcherProvider.getIfAvailable());
+		return new FeignAuthStatusHandler(this.serviceMatcher, this.tokenFetcherProvider.getIfAvailable());
 	}
 
 	/**

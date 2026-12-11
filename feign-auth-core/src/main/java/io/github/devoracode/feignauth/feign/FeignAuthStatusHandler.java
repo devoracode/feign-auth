@@ -1,6 +1,5 @@
 package io.github.devoracode.feignauth.feign;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import feign.FeignException;
 import feign.Request;
 import feign.Response;
@@ -11,17 +10,12 @@ import io.github.devoracode.feignauth.exception.FeignAuthTokenException;
 import io.github.devoracode.feignauth.oauth2.TokenFetcher;
 import io.github.devoracode.feignauth.support.AuthType;
 import io.github.devoracode.feignauth.support.PathUtils;
-import io.github.devoracode.feignauth.support.JsonUtils;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.util.Assert;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Date;
 import java.util.Map;
@@ -34,9 +28,7 @@ import java.util.Map;
  * @since 1.0.0
  */
 @Slf4j
-final class FeignAuthStatusHandler {
-
-	static final int MAX_ERROR_BODY_BYTES = 64 * 1024;
+public final class FeignAuthStatusHandler implements ErrorDecoder {
 
 	private final ServiceMatcher serviceMatcher;
 
@@ -44,7 +36,7 @@ final class FeignAuthStatusHandler {
 
 	private final ErrorDecoder defaultErrorDecoder = new ErrorDecoder.Default();
 
-	FeignAuthStatusHandler(ServiceMatcher serviceMatcher, TokenFetcher tokenFetcher) {
+	public FeignAuthStatusHandler(ServiceMatcher serviceMatcher, TokenFetcher tokenFetcher) {
 		Assert.notNull(serviceMatcher, "serviceMatcher must not be null");
 		Assert.notNull(tokenFetcher, "tokenFetcher must not be null");
 		this.serviceMatcher = serviceMatcher;
@@ -57,12 +49,13 @@ final class FeignAuthStatusHandler {
 	 * {@link RetryableException}，由重试器决定是否重放请求。未淘汰到令牌时，返回
 	 * 不可重试的错误。对于其他 4xx/5xx 状态码，返回带有
 	 * 描述信息的 {@link FeignAuthTokenException}；其余响应交由 Feign 的默认解码器。
-	 * <p>例：{@code handler.handle("OrderClient#list()", response)}。
+	 * <p>例：{@code handler.decode("OrderClient#list()", response)}。
 	 * @param methodKey Feign 方法键（用于构造 cause 异常）
 	 * @param response Feign 响应
 	 * @return 需要向上抛出的异常
 	 */
-	Exception handle(String methodKey, Response response) {
+	@Override
+	public Exception decode(String methodKey, Response response) {
 		if (response == null || response.request() == null) {
 			return this.defaultErrorDecoder.decode(methodKey, response);
 		}
@@ -74,17 +67,20 @@ final class FeignAuthStatusHandler {
 		// 认证类型只解析一次：下面的判定原本会把 isOAuth2() 连调三次，每次都重扫一遍枚举
 		AuthType authType = authTypeOf(resolved);
 
-		BodyPreview bodyPreview = needResponseBodyCheck(resolved, authType, status) && response.body() != null
-				? readBody(response.body()) : null;
-		byte[] completeBody = (bodyPreview != null && bodyPreview.complete) ? bodyPreview.bytes : null;
+		FeignAuthProperties.Auth auth = authOf(resolved);
+		ResponseBodyReader.BodyPreview bodyPreview =
+				ExpiredTokenDetector.needsBody(auth, authType, status) && response.body() != null
+						? ResponseBodyReader.read(response.body()) : null;
+		byte[] completeBody = (bodyPreview != null && bodyPreview.isComplete())
+				? bodyPreview.getBytes() : null;
 
 		// 检查 token 是否过期（HTTP 状态码或响应体状态）
-		Integer detectedStatus = detectExpiredTokenStatus(resolved, status, completeBody);
+		Integer detectedStatus = ExpiredTokenDetector.detect(auth, status, completeBody);
 		if (detectedStatus != null && authType == AuthType.OAUTH2) {
 			return handleExpiredToken(methodKey, response, resolved, request, detectedStatus, bodyPreview);
 		}
 
-		Response errorResponse = boundedResponse(response, bodyPreview);
+		Response errorResponse = ResponseBodyReader.bounded(response, bodyPreview);
 		if (status < 400) {
 			return this.defaultErrorDecoder.decode(methodKey, errorResponse);
 		}
@@ -93,116 +89,9 @@ final class FeignAuthStatusHandler {
 		return remoteFailure(methodKey, errorResponse, serviceName, status);
 	}
 
-	/** 为异常重建大小受限的正文，复用已读预览，避免再次消费响应流。 */
-	private static Response boundedResponse(Response response, BodyPreview bodyPreview) {
-		if (response.body() == null) {
-			return response;
-		}
-		BodyPreview preview = (bodyPreview != null) ? bodyPreview : readBody(response.body());
-		return response.toBuilder().body(preview.bytes).build();
-	}
-
-	/** 保留至多 64 KiB，并探测是否到达正文末尾；读取失败时保留已读字节并标记为不完整。 */
-	private static BodyPreview readBody(Response.Body body) {
-		ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-		boolean complete = false;
-		try {
-			InputStream in = body.asInputStream();
-			byte[] chunk = new byte[8192];
-			while (buffer.size() < MAX_ERROR_BODY_BYTES) {
-				int read = in.read(chunk, 0, Math.min(chunk.length, MAX_ERROR_BODY_BYTES - buffer.size()));
-				if (read <= 0) {
-					return new BodyPreview(buffer.toByteArray(), read == -1);
-				}
-				buffer.write(chunk, 0, read);
-			}
-			complete = in.read() == -1;
-		}
-		catch (IOException ex) {
-			if (log.isWarnEnabled()) {
-				log.warn("Failed to read response body", ex);
-			}
-		}
-		return new BodyPreview(buffer.toByteArray(), complete);
-	}
-
-	/** 仅当 HTTP 状态未命中且 OAuth2 服务显式配置业务状态路径时，才为过期检测读取正文。 */
-	private boolean needResponseBodyCheck(ResolvedService resolved, AuthType authType, int status) {
-		FeignAuthProperties.Auth auth = authOf(resolved);
-		if (auth == null) {
-			return false;
-		}
-		// 仅在以下条件同时满足时才检查响应体：
-		// 1. HTTP 状态码本身不是 token 过期状态
-		// 2. 该服务为 OAuth2 服务
-		// 3. 已显式配置 responseStatusField
-		return !isExpiredTokenStatus(auth, status) && authType == AuthType.OAUTH2
-				&& StringUtils.isNotBlank(auth.getResponseStatusField());
-	}
-
-	/** 优先匹配 HTTP 状态，再检查完整正文的业务状态；均未命中时返回 {@code null}。 */
-	private Integer detectExpiredTokenStatus(ResolvedService resolved, int status, byte[] bodyBytes) {
-		FeignAuthProperties.Auth auth = authOf(resolved);
-		// 首先检查 HTTP 状态码
-		if (isExpiredTokenStatus(auth, status)) {
-			return status;
-		}
-
-		// 若响应体可用，再检查响应体中的状态
-		if (bodyBytes == null || bodyBytes.length == 0 || auth == null) {
-			return null;
-		}
-
-		String responseStatusField = auth.getResponseStatusField();
-		if (StringUtils.isBlank(responseStatusField)) {
-			return null;
-		}
-
-		try {
-			String body = new String(bodyBytes, StandardCharsets.UTF_8);
-			Integer responseStatus = parseJsonField(body, responseStatusField);
-			if (responseStatus != null && auth.isExpiredTokenStatus(responseStatus)) {
-				if (log.isDebugEnabled()) {
-					log.debug("FeignAuth: detected expired token status {} in response body", responseStatus);
-				}
-				return responseStatus;
-			}
-		} catch (Exception e) {
-			if (log.isDebugEnabled()) {
-				log.debug("Failed to parse response body for expired token check", e);
-			}
-		}
-
-		return null;
-	}
-
-	/** 沿点分隔的字段路径读取整数或可解析的整数字符串，字段缺失或解析失败时返回 {@code null}。 */
-	private Integer parseJsonField(String jsonBody, String fieldPath) {
-		if (StringUtils.isBlank(jsonBody) || StringUtils.isBlank(fieldPath)) {
-			return null;
-		}
-
-		try {
-			JsonNode current = JsonUtils.findPath(jsonBody, fieldPath);
-			if (current != null && !current.isNull()) {
-				if (current.isIntegralNumber() && current.canConvertToInt()) {
-					return current.intValue();
-				} else if (current.isTextual()) {
-					return Integer.parseInt(current.asText());
-				}
-			}
-		} catch (Exception e) {
-			if (log.isDebugEnabled()) {
-				log.debug("Failed to parse JSON field: {}", fieldPath, e);
-			}
-		}
-
-		return null;
-	}
-
 	/** 确认原请求令牌后才驱逐，缓存已刷新时也允许重放。 */
 	private Exception handleExpiredToken(String methodKey, Response response, ResolvedService resolved,
-			ResolvedRequest request, Integer detectedStatus, BodyPreview bodyPreview) {
+			ResolvedRequest request, Integer detectedStatus, ResponseBodyReader.BodyPreview bodyPreview) {
 
 		String usedToken = usedAccessToken(response.request(), authOf(resolved));
 		if (usedToken == null) {
@@ -211,7 +100,7 @@ final class FeignAuthStatusHandler {
 			if (log.isWarnEnabled()) {
 				log.warn(message);
 			}
-			return remoteError(methodKey, boundedResponse(response, bodyPreview), message);
+			return remoteError(methodKey, ResponseBodyReader.bounded(response, bodyPreview), message);
 		}
 		TokenFetcher.EvictionOutcome outcome = this.tokenFetcher.invalidateToken(resolved.getServiceName(),
 				resolved.routePathOr(request.getRequestPath()), usedToken);
@@ -231,7 +120,7 @@ final class FeignAuthStatusHandler {
 			if (log.isWarnEnabled()) {
 				log.warn(message);
 			}
-			return remoteError(methodKey, boundedResponse(response, bodyPreview), message);
+			return remoteError(methodKey, ResponseBodyReader.bounded(response, bodyPreview), message);
 		}
 		String message = failureMessage(resolved.getServiceName(), detectedStatus, "OAuth2 token cache evicted");
 		if (log.isWarnEnabled()) {
@@ -347,11 +236,6 @@ final class FeignAuthStatusHandler {
 		}
 	}
 
-	/** 仅对已匹配到鉴权配置的服务检查令牌过期状态。 */
-	private static boolean isExpiredTokenStatus(FeignAuthProperties.Auth auth, int status) {
-		return auth != null && auth.isExpiredTokenStatus(status);
-	}
-
 	/**
 	 * resolved → service → auth 三段判空原本在四个调用点各写一遍，收敛到这里。
 	 * 任一段缺失都按「该服务没有可读的 auth 配置」处理，返回 null 后由各调用方决定后果。
@@ -367,19 +251,6 @@ final class FeignAuthStatusHandler {
 	private static AuthType authTypeOf(ResolvedService resolved) {
 		FeignAuthProperties.Auth auth = authOf(resolved);
 		return (auth == null) ? null : AuthType.from(auth.getType());
-	}
-
-	private static final class BodyPreview {
-
-		private final byte[] bytes;
-
-		private final boolean complete;
-
-		private BodyPreview(byte[] bytes, boolean complete) {
-			this.bytes = bytes;
-			this.complete = complete;
-		}
-
 	}
 
 	@Getter(AccessLevel.PACKAGE)

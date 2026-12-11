@@ -23,7 +23,7 @@ import static org.mockito.Mockito.mock;
  * 两者必须得到完全相同的 {@code (baseUrl, requestPath)}，否则 4xx 时可能找不到待驱逐的令牌。
  *
  * <p>这里刻意不配置任何服务并关闭 {@code fail-on-no-match}：断言的是拆解结果本身，
- * 匹配与驱逐行为由 {@code FeignAuthErrorDecoderTest} 覆盖。
+ * 匹配与驱逐行为由 {@code FeignAuthStatusHandlerTest} 覆盖。
  */
 class RequestUrlConsistencyTest {
 
@@ -143,7 +143,7 @@ class RequestUrlConsistencyTest {
 
 		RecordingServiceMatcher reverseMatcher = new RecordingServiceMatcher();
 		FeignAuthStatusHandler handler = new FeignAuthStatusHandler(reverseMatcher, mock(TokenFetcher.class));
-		handler.handle("OrderClient#get", response(401, finalUrl));
+		handler.decode("OrderClient#get", response(401, finalUrl));
 
 		return new Rendered(forwardMatcher, reverseMatcher, finalUrl);
 	}

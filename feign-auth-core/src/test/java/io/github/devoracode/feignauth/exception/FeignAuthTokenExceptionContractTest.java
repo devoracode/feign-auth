@@ -5,7 +5,7 @@ import feign.Request;
 import feign.RequestTemplate;
 import feign.Response;
 import io.github.devoracode.feignauth.autoconfigure.FeignAuthProperties;
-import io.github.devoracode.feignauth.feign.FeignAuthErrorDecoder;
+import io.github.devoracode.feignauth.feign.FeignAuthStatusHandler;
 import io.github.devoracode.feignauth.feign.ServiceMatcher;
 import io.github.devoracode.feignauth.oauth2.OAuth2TokenResponseParser;
 import io.github.devoracode.feignauth.oauth2.TokenFetcher;
@@ -102,7 +102,7 @@ class FeignAuthTokenExceptionContractTest {
 		properties.getServices().put("measure", service);
 
 		TokenFetcher tokenFetcher = mock(TokenFetcher.class);
-		FeignAuthErrorDecoder decoder = new FeignAuthErrorDecoder(new ServiceMatcher(properties), tokenFetcher);
+		FeignAuthStatusHandler decoder = new FeignAuthStatusHandler(new ServiceMatcher(properties), tokenFetcher);
 		return decoder.decode("MeasureClient#getReading", response(status, body));
 	}
 
