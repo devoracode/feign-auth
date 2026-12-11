@@ -470,7 +470,7 @@ class FeignAuthPropertiesTest {
 		properties.getCache().setProvider("redis");
 		properties.getHttp().setSocketTimeout(Duration.ofSeconds(60));
 
-		LogCaptures logs = LogCaptures.attach(FeignAuthProperties.class);
+		LogCaptures logs = LogCaptures.attach(FeignAuthPropertiesValidator.class);
 		try {
 			properties.afterPropertiesSet();
 
@@ -488,7 +488,7 @@ class FeignAuthPropertiesTest {
 		FeignAuthProperties properties = new FeignAuthProperties();
 		properties.getCache().setProvider("redis");
 
-		LogCaptures logs = LogCaptures.attach(FeignAuthProperties.class);
+		LogCaptures logs = LogCaptures.attach(FeignAuthPropertiesValidator.class);
 		try {
 			properties.afterPropertiesSet();
 
@@ -507,7 +507,7 @@ class FeignAuthPropertiesTest {
 		properties.getCache().setProvider("local");
 		properties.getHttp().setSocketTimeout(Duration.ofSeconds(60));
 
-		LogCaptures logs = LogCaptures.attach(FeignAuthProperties.class);
+		LogCaptures logs = LogCaptures.attach(FeignAuthPropertiesValidator.class);
 		try {
 			properties.afterPropertiesSet();
 
@@ -524,7 +524,7 @@ class FeignAuthPropertiesTest {
 		// 慢取号期间同键的并发调用会等锁超时而失败
 		FeignAuthProperties properties = new FeignAuthProperties();
 
-		LogCaptures logs = LogCaptures.attach(FeignAuthProperties.class);
+		LogCaptures logs = LogCaptures.attach(FeignAuthPropertiesValidator.class);
 		try {
 			properties.afterPropertiesSet();
 
@@ -543,7 +543,7 @@ class FeignAuthPropertiesTest {
 		properties.getHttp().setConnectionRequestTimeout(Duration.ofSeconds(2));
 		properties.getHttp().setSocketTimeout(Duration.ofSeconds(3));
 
-		LogCaptures logs = LogCaptures.attach(FeignAuthProperties.class);
+		LogCaptures logs = LogCaptures.attach(FeignAuthPropertiesValidator.class);
 		try {
 			properties.afterPropertiesSet();
 
