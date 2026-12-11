@@ -361,6 +361,16 @@ public class FeignAuthProperties implements InitializingBean {
 		}
 
 		/**
+		 * 返回实际写入鉴权头的前缀；未配置或纯空白时返回空串，避免拼接出字面量 {@code null}
+		 * 或多余空格。非空白前缀原样保留（{@code "Bearer "} 的尾随空格有意义）。
+		 * <p>例：{@code auth.setTokenPrefix("Bearer "); auth.effectiveTokenPrefix();}。
+		 * @return 实际使用的前缀，永不为 {@code null}
+		 */
+		public String effectiveTokenPrefix() {
+			return StringUtils.isBlank(this.tokenPrefix) ? "" : this.tokenPrefix;
+		}
+
+		/**
 		 * 解析实际使用的鉴权头名；空白时 API Key 用 {@code Authorization}，OAuth2 用 {@code x-token}。
 		 * <p>例：{@code auth.setType("api-key"); auth.resolveHeaderName();} 在未指定头名时返回 {@code Authorization}。
 		 * @return 实际的鉴权头名

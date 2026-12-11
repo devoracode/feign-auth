@@ -267,8 +267,7 @@ final class FeignAuthStatusHandler {
 			return null;
 		}
 		// 与注入侧同一口径：纯空白前缀视为未配置，非空白前缀原样保留（"Bearer " 的尾随空格有意义）
-		String configuredPrefix = auth.getTokenPrefix();
-		String prefix = StringUtils.isBlank(configuredPrefix) ? "" : configuredPrefix;
+		String prefix = auth.effectiveTokenPrefix();
 		if (!headerValue.startsWith(prefix)) {
 			return null;
 		}
