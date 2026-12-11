@@ -5,6 +5,7 @@ import io.github.devoracode.feignauth.support.AuthType;
 import io.github.devoracode.feignauth.support.CacheProvider;
 import io.github.devoracode.feignauth.support.ClientAuthentication;
 import io.github.devoracode.feignauth.support.RedisMode;
+import io.github.devoracode.feignauth.support.HttpMethods;
 import io.github.devoracode.feignauth.support.HttpTimeouts;
 import io.github.devoracode.feignauth.support.PathUtils;
 import feign.Request;
@@ -21,7 +22,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -223,16 +223,11 @@ public class FeignAuthProperties implements InitializingBean {
 
 	/** 将配置中的 HTTP 方法名按 Feign 枚举校验，避免拼写错误静默禁用白名单。 */
 	private static String validateRetryMethod(String key, String method) {
-		if (StringUtils.isBlank(method)) {
+		Request.HttpMethod parsed = HttpMethods.parseOrNull(method);
+		if (parsed == null) {
 			throw invalid(key, method, "must contain valid HTTP method names");
 		}
-		String normalized = method.trim().toUpperCase(Locale.ROOT);
-		try {
-			return Request.HttpMethod.valueOf(normalized).name();
-		}
-		catch (IllegalArgumentException ex) {
-			throw invalid(key, method, "must contain valid HTTP method names");
-		}
+		return parsed.name();
 	}
 
 	private static void validateClients(String keyPrefix, Auth auth) {

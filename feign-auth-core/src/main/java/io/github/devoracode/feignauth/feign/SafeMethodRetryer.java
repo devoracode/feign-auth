@@ -4,6 +4,7 @@ import feign.Request;
 import feign.RetryableException;
 import feign.Retryer;
 import io.github.devoracode.feignauth.autoconfigure.FeignAuthProperties;
+import io.github.devoracode.feignauth.support.HttpMethods;
 import io.github.devoracode.feignauth.support.PathUtils;
 import org.springframework.util.Assert;
 
@@ -12,7 +13,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -179,7 +179,7 @@ final class SafeMethodRetryer implements Retryer {
 			}
 			Set<Request.HttpMethod> methods = new LinkedHashSet<>();
 			for (String method : configuredMethods) {
-				Request.HttpMethod parsed = method(method);
+				Request.HttpMethod parsed = HttpMethods.parseOrNull(method);
 				if (parsed != null) {
 					methods.add(parsed);
 				}
@@ -193,24 +193,12 @@ final class SafeMethodRetryer implements Retryer {
 			}
 			Map<Request.HttpMethod, List<String>> paths = new LinkedHashMap<>();
 			for (Map.Entry<String, List<String>> entry : configuredPaths.entrySet()) {
-				Request.HttpMethod method = method(entry.getKey());
+				Request.HttpMethod method = HttpMethods.parseOrNull(entry.getKey());
 				if (method != null) {
 					paths.put(method, normalizePrefixes(entry.getValue()));
 				}
 			}
 			return Collections.unmodifiableMap(paths);
-		}
-
-		private static Request.HttpMethod method(String value) {
-			if (value == null || value.trim().isEmpty()) {
-				return null;
-			}
-			try {
-				return Request.HttpMethod.valueOf(value.trim().toUpperCase(Locale.ROOT));
-			}
-			catch (IllegalArgumentException ex) {
-				return null;
-			}
 		}
 
 		private static List<String> normalizePrefixes(List<String> prefixes) {
