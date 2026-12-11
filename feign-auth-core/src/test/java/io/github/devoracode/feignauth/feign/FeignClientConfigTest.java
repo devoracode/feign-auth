@@ -30,11 +30,11 @@ class FeignClientConfigTest {
 		properties.getServices().put("fallback", apiKeyService("https://api.service-d.com", "sk-fallback"));
 		properties.getServices().put("orders", apiKeyService("https://api.service-d.com", "sk-orders", "/api/orders"));
 
-		FeignAuthRequestInterceptor interceptor = interceptor(properties);
+		ServiceMatcher matcher = new ServiceMatcher(properties);
 
-		assertThat(interceptor.matchService("https://api.service-d.com", "/api/orders/1").getServiceName())
+		assertThat(matcher.match("https://api.service-d.com", "/api/orders/1").getServiceName())
 				.isEqualTo("orders");
-		assertThat(interceptor.matchService("https://api.service-d.com/", "/api/products/1").getServiceName())
+		assertThat(matcher.match("https://api.service-d.com/", "/api/products/1").getServiceName())
 				.isEqualTo("fallback");
 	}
 
@@ -45,9 +45,9 @@ class FeignClientConfigTest {
 		properties.getServices().put("first", apiKeyService("https://api.service-d.com", "sk-first"));
 		properties.getServices().put("second", apiKeyService("https://api.service-d.com", "sk-second"));
 
-		FeignAuthRequestInterceptor interceptor = interceptor(properties);
+		ServiceMatcher matcher = new ServiceMatcher(properties);
 
-		assertThatThrownBy(() -> interceptor.matchService("https://api.service-d.com", "/api/anything"))
+		assertThatThrownBy(() -> matcher.match("https://api.service-d.com", "/api/anything"))
 				.isInstanceOf(FeignAuthConfigurationException.class)
 				.hasMessageContaining("Multiple fallback services");
 	}
@@ -59,9 +59,9 @@ class FeignClientConfigTest {
 		properties.getServices().put("first", apiKeyService("https://api.service-d.com", "sk-first", "/api/orders"));
 		properties.getServices().put("second", apiKeyService("https://api.service-d.com", "sk-second", "/api/orders"));
 
-		FeignAuthRequestInterceptor interceptor = interceptor(properties);
+		ServiceMatcher matcher = new ServiceMatcher(properties);
 
-		assertThatThrownBy(() -> interceptor.matchService("https://api.service-d.com", "/api/orders/1"))
+		assertThatThrownBy(() -> matcher.match("https://api.service-d.com", "/api/orders/1"))
 				.isInstanceOf(FeignAuthConfigurationException.class)
 				.hasMessageContaining("Multiple services matched");
 	}
@@ -73,10 +73,10 @@ class FeignClientConfigTest {
 		properties.getServices().put("orders",
 				apiKeyService("https://api.service-d.com/v1", "sk-orders", "/api/orders"));
 
-		FeignAuthRequestInterceptor interceptor = interceptor(properties);
+		ServiceMatcher matcher = new ServiceMatcher(properties);
 
 		// 典型写法：@FeignClient(url = "${feign-auth.services.orders.base-url}")，target URL 与配置完全一致
-		assertThat(interceptor.matchService("https://api.service-d.com", "/v1/api/orders/1").getServiceName())
+		assertThat(matcher.match("https://api.service-d.com", "/v1/api/orders/1").getServiceName())
 				.isEqualTo("orders");
 	}
 
@@ -87,11 +87,11 @@ class FeignClientConfigTest {
 		properties.getServices().put("orders",
 				apiKeyService("https://API.Service-D.com:443", "sk-orders", "/api/orders"));
 
-		FeignAuthRequestInterceptor interceptor = interceptor(properties);
+		ServiceMatcher matcher = new ServiceMatcher(properties);
 
-		assertThat(interceptor.matchService("https://api.service-d.com", "/api/orders/1").getServiceName())
+		assertThat(matcher.match("https://api.service-d.com", "/api/orders/1").getServiceName())
 				.isEqualTo("orders");
-		assertThat(interceptor.matchService("https://api.service-d.com:443", "/api/orders/1").getServiceName())
+		assertThat(matcher.match("https://api.service-d.com:443", "/api/orders/1").getServiceName())
 				.isEqualTo("orders");
 	}
 
@@ -102,9 +102,9 @@ class FeignClientConfigTest {
 		properties.getServices().put("orders",
 				apiKeyService("https://api.service-d.com/v1", "sk-orders", "/api/orders"));
 
-		FeignAuthRequestInterceptor interceptor = interceptor(properties);
+		ServiceMatcher matcher = new ServiceMatcher(properties);
 
-		assertThat(interceptor.matchService("https://api.service-d.com", "/other/1")).isNull();
+		assertThat(matcher.match("https://api.service-d.com", "/other/1")).isNull();
 	}
 
 	@Test
@@ -119,9 +119,9 @@ class FeignClientConfigTest {
 		service.setAuth(auth);
 		properties.getServices().put("typo", service);
 
-		FeignAuthRequestInterceptor interceptor = interceptor(properties);
+		ServiceMatcher matcher = new ServiceMatcher(properties);
 
-		assertThatThrownBy(() -> interceptor.matchService("https://api.service-d.com", "/api/anything"))
+		assertThatThrownBy(() -> matcher.match("https://api.service-d.com", "/api/anything"))
 				.isInstanceOf(FeignAuthConfigurationException.class)
 				.hasMessageContaining("auth.type")
 				.hasMessageContaining("typo");
@@ -135,9 +135,9 @@ class FeignClientConfigTest {
 		service.setBaseUrl("https://api.service-d.com");
 		properties.getServices().put("noauth", service);
 
-		FeignAuthRequestInterceptor interceptor = interceptor(properties);
+		ServiceMatcher matcher = new ServiceMatcher(properties);
 
-		assertThatThrownBy(() -> interceptor.matchService("https://api.service-d.com", "/api/anything"))
+		assertThatThrownBy(() -> matcher.match("https://api.service-d.com", "/api/anything"))
 				.isInstanceOf(FeignAuthConfigurationException.class)
 				.hasMessageContaining("auth");
 	}
@@ -351,11 +351,6 @@ class FeignClientConfigTest {
 	}
 
 	// ── 装配 ──────────────────────────────────────────────────────────────
-
-	private static FeignAuthRequestInterceptor interceptor(FeignAuthProperties properties) {
-		return new FeignAuthRequestInterceptor(new ServiceMatcher(properties), null, new HeaderManager(),
-			properties);
-	}
 
 	private static FeignAuthProperties.Service apiKeyService(String baseUrl, String apiKey, String... pathPrefixes) {
 		FeignAuthProperties.Service service = new FeignAuthProperties.Service();

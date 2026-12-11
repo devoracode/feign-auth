@@ -211,18 +211,6 @@ public class FeignAuthRequestInterceptor implements RequestInterceptor, Ordered 
 		}
 	}
 
-	/**
-	 * 解析应当处理给定请求的配置服务。
-	 * <p>例：{@code interceptor.matchService("https://api.example.com", "/v1/orders")}。
-	 *
-	 * @param baseUrl     Feign target 的基础 URL
-	 * @param requestPath 归一化后的请求路径
-	 * @return 解析得到的服务；若无匹配服务则返回 {@code null}
-	 */
-	public ResolvedService matchService(String baseUrl, String requestPath) {
-		return this.serviceMatcher.match(baseUrl, requestPath);
-	}
-
 	/** 校验并注入静态 API Key，返回写入的头名以便清理。 */
 	private String applyApiKey(RequestTemplate template, ResolvedService resolved, FeignAuthProperties.Auth auth,
 							   String requestPath) {
