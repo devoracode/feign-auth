@@ -117,12 +117,16 @@ class OAuth2ClientMatcherTest {
 	}
 
 	@Test
-	void multipleDefaultClientsAreRejected() {
+	void multipleDefaultClientsAreRejectedEvenWhenAPrefixMatches() {
 		FeignAuthProperties.Service service = service(client("telemetry", "/api/measure"), client("fallback-a"),
 				client("fallback-b"));
 
-		// 前缀不命中时才轮到兜底，两个兜底无法任取其一
+		// 两份默认 Client 是非法配置：命中前缀的请求也必须报错，
+		// 不能因为这次恰好没走兜底就静默通过
 		assertThatThrownBy(() -> matcher.match("measure", service, "/api/other/1"))
+				.isInstanceOf(FeignAuthConfigurationException.class)
+				.hasMessage("Multiple default OAuth2 clients configured for service: measure");
+		assertThatThrownBy(() -> matcher.match("measure", service, "/api/measure/1"))
 				.isInstanceOf(FeignAuthConfigurationException.class)
 				.hasMessage("Multiple default OAuth2 clients configured for service: measure");
 	}

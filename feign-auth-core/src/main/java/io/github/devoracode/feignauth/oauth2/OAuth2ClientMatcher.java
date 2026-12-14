@@ -33,6 +33,20 @@ public class OAuth2ClientMatcher {
 			throw new FeignAuthConfigurationException("No OAuth2 clients configured for service: " + serviceName);
 		}
 
+		// 默认 Client 的冲突与请求路径无关：非法配置必须在任何请求上一致报错，
+		// 不能只在没有前缀命中、落到兜底时才失败
+		FeignAuthProperties.Client defaultClient = null;
+		for (FeignAuthProperties.Client client : auth.getClients()) {
+			if (client == null || !client.isDefaultClient()) {
+				continue;
+			}
+			if (defaultClient != null) {
+				throw new FeignAuthConfigurationException(
+						"Multiple default OAuth2 clients configured for service: " + serviceName);
+			}
+			defaultClient = client;
+		}
+
 		// 与 RequestInterceptor / ErrorDecoder 同一口径：折叠连续斜杠后再匹配 path-prefixes
 		String path = PathUtils.normalizeRequestPath(requestPath);
 		FeignAuthProperties.Client bestClient = null;
@@ -60,17 +74,6 @@ public class OAuth2ClientMatcher {
 			return bestClient;
 		}
 
-		FeignAuthProperties.Client defaultClient = null;
-		for (FeignAuthProperties.Client client : auth.getClients()) {
-			if (client == null || !client.isDefaultClient()) {
-				continue;
-			}
-			if (defaultClient != null) {
-				throw new FeignAuthConfigurationException(
-						"Multiple default OAuth2 clients configured for service: " + serviceName);
-			}
-			defaultClient = client;
-		}
 		if (defaultClient != null) {
 			return defaultClient;
 		}
