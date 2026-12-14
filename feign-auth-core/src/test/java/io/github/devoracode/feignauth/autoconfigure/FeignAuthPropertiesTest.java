@@ -259,6 +259,20 @@ class FeignAuthPropertiesTest {
 	}
 
 	@Test
+	void cacheProviderWithSurroundingWhitespaceIsRejectedAtStartup() {
+		// @ConditionalOnProperty 按原始值比较，不会 trim；带空白的值必须在这里拦住，
+		// 否则它通过校验后两组存储 Bean 都不注册，报错被推迟到后续装配阶段
+		for (String provider : new String[] {" redis ", "local ", "redis\t"}) {
+			FeignAuthProperties properties = new FeignAuthProperties();
+			properties.getCache().setProvider(provider);
+
+			assertThatThrownBy(properties::afterPropertiesSet)
+					.isInstanceOf(FeignAuthConfigurationException.class)
+					.hasMessageContaining("feign-auth.cache.provider");
+		}
+	}
+
+	@Test
 	void tokenNumericBoundsAreValidatedPerService() {
 		assertThatThrownBy(propertiesWithAuth(auth -> auth.setExpireAheadSeconds(-1))::afterPropertiesSet)
 				.hasMessageContaining("feign-auth.services.order.auth.expire-ahead-seconds");

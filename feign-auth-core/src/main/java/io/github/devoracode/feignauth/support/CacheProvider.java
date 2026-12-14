@@ -1,7 +1,5 @@
 package io.github.devoracode.feignauth.support;
 
-import org.apache.commons.lang3.StringUtils;
-
 /**
  * 缓存与锁的实现类型，对应配置项 {@code feign-auth.cache.provider}。
  *
@@ -34,18 +32,20 @@ public enum CacheProvider {
 	}
 
 	/**
-	 * 解析配置值，忽略大小写与首尾空白。
+	 * 解析配置值：忽略大小写，但<b>不</b>忽略首尾空白。
+	 *
+	 * <p>与 {@code @ConditionalOnProperty} 的 {@code havingValue} 同口径。若在此 {@code trim}，
+	 * {@code " redis "} 会通过启动校验，却命中不了任何一组存储 Bean，错误被推迟到后续装配阶段。
 	 * <p>例：{@code CacheProvider.from("REDIS")} 返回 {@link #REDIS}。
 	 * @param value 配置值，可为 {@code null}
-	 * @return 对应的枚举；空白或未知取值时返回 {@code null}
+	 * @return 对应的枚举；空白、带首尾空白或未知取值时返回 {@code null}
 	 */
 	public static CacheProvider from(String value) {
-		if (StringUtils.isBlank(value)) {
+		if (value == null) {
 			return null;
 		}
-		String normalized = value.trim();
 		for (CacheProvider provider : values()) {
-			if (provider.value.equalsIgnoreCase(normalized)) {
+			if (provider.value.equalsIgnoreCase(value)) {
 				return provider;
 			}
 		}

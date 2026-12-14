@@ -127,8 +127,8 @@ final class FeignAuthPropertiesValidator {
 	/**
 	 * {@code cache.provider} 只有 local/redis 两个取值：拼错时两组 Bean 的条件都不成立，
 	 * 使用方只会看到「没有 RedisConnectionFactory」这条与根因无关的消息，故在此按实际值拦住。
-	 * 比较用 {@code equalsIgnoreCase}——{@code @ConditionalOnProperty} 的 havingValue 就是这么匹配的，
-	 * 收紧成区分大小写会反过来拒掉本来能正常装配的配置。
+	 * 比较用 {@code equalsIgnoreCase}——{@code @ConditionalOnProperty} 的 havingValue 就是这么匹配的：
+	 * 大小写不敏感，但首尾空白不忽略，否则 {@code " redis "} 会绕过这里的校验。
 	 */
 	private static void validateCacheProvider(FeignAuthProperties.Cache cache) {
 		if (cache.resolvedProvider() == null) {

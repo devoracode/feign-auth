@@ -108,6 +108,19 @@ class FeignAuthAutoConfigurationTest {
 	}
 
 	@Test
+	void cacheProviderWithSurroundingWhitespaceFailsStartupNamingTheKey() {
+		// @ConditionalOnProperty 按原始值比较、不会 trim：带空白的值让两组存储 Bean 都不注册。
+		// 启动校验必须同口径拒绝，否则报错会被推迟到后续装配，指向与根因无关的方向
+		this.runner.withPropertyValues("feign-auth.cache.provider= redis ").run(context -> {
+			assertThat(context).hasFailed();
+			assertThat(context.getStartupFailure())
+					.hasRootCauseInstanceOf(FeignAuthConfigurationException.class)
+					.hasStackTraceContaining("feign-auth.cache.provider= redis ")
+					.hasStackTraceContaining("must be either 'local' or 'redis'");
+		});
+	}
+
+	@Test
 	void invalidHttpPropertyFailsStartupNamingTheKey() {
 		this.runner.withPropertyValues("feign-auth.http.socket-timeout=0s").run(context -> {
 			assertThat(context).hasFailed();
