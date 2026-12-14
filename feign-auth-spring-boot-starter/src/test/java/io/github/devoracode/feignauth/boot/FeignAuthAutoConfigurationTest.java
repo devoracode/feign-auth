@@ -13,8 +13,10 @@ import io.github.devoracode.feignauth.oauth2.store.RedisTokenStore;
 import io.github.devoracode.feignauth.oauth2.store.TokenStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -111,7 +113,10 @@ class FeignAuthAutoConfigurationTest {
 	void cacheProviderWithSurroundingWhitespaceFailsStartupNamingTheKey() {
 		// @ConditionalOnProperty 按原始值比较、不会 trim：带空白的值让两组存储 Bean 都不注册。
 		// 启动校验必须同口径拒绝，否则报错会被推迟到后续装配，指向与根因无关的方向
-		this.runner.withPropertyValues("feign-auth.cache.provider= redis ").run(context -> {
+		this.runner.withInitializer(context -> context.getEnvironment().getPropertySources().addFirst(
+				new MapPropertySource("cacheProviderWithWhitespace",
+						Collections.singletonMap("feign-auth.cache.provider", " redis "))))
+				.run(context -> {
 			assertThat(context).hasFailed();
 			assertThat(context.getStartupFailure())
 					.hasRootCauseInstanceOf(FeignAuthConfigurationException.class)

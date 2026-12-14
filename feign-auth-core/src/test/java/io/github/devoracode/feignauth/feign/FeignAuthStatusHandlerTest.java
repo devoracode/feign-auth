@@ -143,34 +143,6 @@ class FeignAuthStatusHandlerTest {
 	}
 
 	@Test
-	void staticAuthHeaderOverrideDoesNotEvictOrRetry() {
-		FeignAuthProperties.Service service = oauth2Service("https://api.service-a.com",
-				client("telemetry", "/api/measure"), client("default"));
-		service.getAuth().setTokenPrefix("Bearer ");
-		service.getAuth().setRequestHeaders(Collections.singletonMap("x-token", "Bearer static-token"));
-
-		FeignAuthProperties properties = new FeignAuthProperties();
-		properties.setServices(new LinkedHashMap<>());
-		properties.getServices().put("measure", service);
-
-		CountingTokenRequestClient tokenRequestClient = new CountingTokenRequestClient();
-		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenRequestClient,
-				new LocalTokenStore(), new LocalLockProvider());
-		FeignAuthStatusHandler decoder = new FeignAuthStatusHandler(new ServiceMatcher(properties), tokenFetcher);
-
-		assertThat(tokenFetcher.getToken("measure", "/api/measure/read/1")).isEqualTo("token-1");
-
-		// 静态头覆盖后，请求里根本不是缓存令牌：不能驱逐、不能按「别处已刷新」重放
-		Exception exception = decoder.decode("MeasureClient#getReading",
-				response(401, "https://api.service-a.com/api/measure/read/1", "Bearer static-token"));
-
-		assertThat(exception).isInstanceOf(FeignAuthTokenException.class);
-		assertThat(exception instanceof RetryableException).isFalse();
-		assertThat(tokenFetcher.getToken("measure", "/api/measure/read/1")).isEqualTo("token-1");
-		assertThat(tokenRequestClient.getRequestCount()).isEqualTo(1);
-	}
-
-	@Test
 	void repeatedExpiredTokenWithinCooldownPropagatesOriginalErrorWithoutRetry() throws Exception {
 		FeignAuthProperties properties = new FeignAuthProperties();
 		properties.setServices(new LinkedHashMap<>());

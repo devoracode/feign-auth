@@ -23,6 +23,9 @@ public interface HeaderCustomizer {
 	/**
 	 * 为发出的 Feign 业务请求添加或修改 header。
 	 * <p>默认实现不做任何事。覆盖时可用 {@code headers.set("X-Service", context.getServiceName())} 写入头。
+	 * 业务请求的认证 header 必须保持 {@link io.github.devoracode.feignauth.feign.FeignAuthRequestInterceptor}
+	 * 刚注入的单一原值。覆盖、删除认证 header，或把它变成多值时，请求会在发送前抛
+	 * {@link io.github.devoracode.feignauth.exception.FeignAuthConfigurationException}。
 	 * @param context 业务请求上下文；可访问路径、查询参数、HTTP 方法、请求体以及完整的
 	 *                {@link feign.RequestTemplate}，查询参数可从模板的 {@code queries()} 读取
 	 * @param headers 将被写入请求模板的可变 header 集合

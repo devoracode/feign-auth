@@ -69,7 +69,7 @@ public class FeignAuthRequestInterceptor implements RequestInterceptor, Ordered 
 	 * 根据模板当前的实际目标注入鉴权头和服务自定义头；重放时会先清理本拦截器此前写入的头。
 	 * <p>例：对已设置 Feign target 的模板调用 {@code interceptor.apply(template)}。
 	 * @param template 即将发送的请求模板；为 {@code null} 或缺少 Feign target 时不注入
-	 * @throws FeignAuthConfigurationException 目标或鉴权配置非法，或注入过程中请求目标被修改
+	 * @throws FeignAuthConfigurationException 目标或鉴权配置非法，注入过程中请求目标或认证头被修改
 	 * @throws FeignAuthTokenException OAuth2 令牌获取失败
 	 */
 	@Override
@@ -171,35 +171,35 @@ public class FeignAuthRequestInterceptor implements RequestInterceptor, Ordered 
 			});
 			this.injectedHeaders.put(template, injected);
 		}
-		warnIfAuthHeaderLost(before, template.headers(), authHeader, resolved.getServiceName());
+		validateAuthHeaderPreserved(template, before, template.headers(), authHeader, resolved.getServiceName());
 	}
 
 	/**
-	 * 认证头被顶掉或被移除时记一条 WARN。
+	 * 认证头被顶掉、移除或多值化时在请求发送前快速失败。
 	 *
 	 * <p>{@code request-headers} 与定制器都跑在认证头之后，合并进模板时又是「先清除同名
-	 * Header 再写入」——同名即覆盖：请求带着错误凭证发出，远端只回 401，本地毫无线索。
-	 * starter 不替使用方改回去（那是它的本意），但必须留下痕迹。
+	 * Header 再写入」——同名会覆盖：请求若带着错误凭证发出，远端通常只回 401。这里在
+	 * 发送前拒绝这种配置，并清除本拦截器为模板登记的头，避免重试继续携带错误凭证。
 	 *
 	 * <p>{@code RequestTemplate#headers()} 返回的是大小写不敏感的快照（{@code TreeMap} +
 	 * {@code CASE_INSENSITIVE_ORDER}），所以写 {@code authorization} 同样会被算作顶掉了
 	 * {@code Authorization}。
+	 *
+	 * <p>如果静态头先覆盖、后续定制器又把认证头恢复成注入值，最终结果正确，仍允许发送。
 	 */
-	private static void warnIfAuthHeaderLost(Map<String, Collection<String>> before,
-											  Map<String, Collection<String>> after, String authHeader,
-											  String serviceName) {
-		if (!log.isWarnEnabled()) {
-			return;
-		}
+	private void validateAuthHeaderPreserved(RequestTemplate template, Map<String, Collection<String>> before,
+											 Map<String, Collection<String>> after, String authHeader,
+											 String serviceName) {
 		Collection<String> original = before.get(authHeader);
 		if (original == null) {
 			return;
 		}
 		Collection<String> current = after.get(authHeader);
 		if (current == null || !current.equals(original)) {
-			log.warn("FeignAuth: the auth header '{}' for service '{}' was overwritten or removed by a"
-				+ " same-named request-headers entry or HeaderCustomizer; the request is sent without the"
-				+ " intended credential", authHeader, serviceName);
+			removeInjectedHeaders(template);
+			throw new FeignAuthConfigurationException(
+				"FeignAuth: auth header '" + authHeader + "' for service '" + serviceName
+					+ "' was overwritten, removed or multiplied by request-headers or HeaderCustomizer");
 		}
 	}
 

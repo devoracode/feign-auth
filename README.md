@@ -108,6 +108,7 @@ Feign 业务请求
    │     4. OAuth2 → TokenFetcher：查缓存 → 未命中则加锁二次检查 → 取号 → 写缓存
    │     5. 写认证 Header（token-prefix + 值）
    │     6. HeaderManager：叠加静态 request-headers 与 HeaderCustomizer 动态 Header
+   │     7. 校验最终认证 Header 仍是本次注入的单一原值
    │
    ├─▶ 远端响应（非 2xx）
    │     ErrorDecoder → FeignAuthStatusHandler
@@ -1011,13 +1012,13 @@ feign-auth:
 1. 静态 `auth.token-request-headers`；
 2. 动态 `HeaderCustomizer#customize(TokenRequestContext, HttpHeaders)`。
 
-> **⚠️ 写入次序：认证 Header 先写，`request-headers` 与定制器后写。** 最终合并进 `RequestTemplate` 时采用「先清除同名 Header 再写入」，所以如果静态 `request-headers` 的键与 `token-header`（OAuth2）或 `header-name`（API Key）同名，**静态值会覆盖认证值**，请求将以静态值发出。这两处不要使用同名键。
+> **⚠️ 写入次序：认证 Header 先写，`request-headers` 与定制器后写。** 最终合并进 `RequestTemplate` 时采用「先清除同名 Header 再写入」。如果静态 `request-headers` 的键与 `token-header`（OAuth2）或 `header-name`（API Key）同名，覆盖后的值与认证值不一致时，`feign-auth` 会在请求发送前抛 `FeignAuthConfigurationException`，点名头名和服务，并清除本次写入的头；请求不会发出。静态配置应避开认证头名。
 
-> `HeaderCustomizer` 同名也是覆盖：定制器跑在认证头之后（副本头、签名等用法要读到它），合并时又是「先清除同名再写入」。**认证头被顶掉时——静态 `request-headers` 同名、或定制器改写——`feign-auth` 会记一条 WARN**，点名是哪个头、哪个服务；但覆盖方的值**仍然生效**，请求会带着它发出（远端只回 401，本地原本毫无线索）。头名按**大小写不敏感**比较：写 `X-Token` 同样会顶掉 `x-token`。
+> `HeaderCustomizer` 同名也受同一保护：定制器跑在认证头之后（副本头、签名等用法可以读到它），最终值被改写、删除或变成多值时同样在发送前快速失败。头名按**大小写不敏感**比较，写 `authorization` 同样会覆盖 `Authorization`。如果静态头先覆盖、后续定制器又把认证头恢复为本次注入的完整原值，最终结果正确，请求可以正常发送；添加与认证头无关的 header 不受影响。
 
 `request-headers` 与 `token-request-headers` 各管各的，**不会**自动互相带过去，需要两边都带就分别写两份。
 
-> Header 本身不会重复叠加：同名 header 在合并进 `RequestTemplate` 前会先清除旧值。
+> 普通同名 Header 在合并进 `RequestTemplate` 前会先清除旧值。认证 Header 必须保持单一值，静态配置或定制器产生多个值时会在请求发送前失败。
 
 ### 8.2 静态固定 Header
 
@@ -1098,6 +1099,7 @@ public interface HeaderCustomizer {
   ```
 
 - 同一个定制器可以只覆写需要的那一个重载：业务请求走 `customize(RequestContext, HttpHeaders)`，取号请求走 `customize(TokenRequestContext, HttpHeaders)`。
+- 业务请求的最终认证 Header 必须保持本次注入的单一原值。`request-headers` 或定制器覆盖、删除认证头，或把它变成多值时，请求会在发送前抛 `FeignAuthConfigurationException`。
 - `supports` 在取号请求前也会被调用。
 - 定制器抛异常时会先记一条 ERROR（含定制器类名与服务名），再把异常原样抛出，请求失败。
 - **重试会重复执行定制器**：Feign 重试时拦截器会再跑一遍，HMAC 时间戳 / nonce 会被消耗两次。定制器应保持无副作用。
@@ -1302,9 +1304,9 @@ auth:
 3. 冷却期外发现缓存里已是**别的**令牌（其他线程/实例已刷新）→ 不删除，同样抛 `RetryableException`，消息为 `OAuth2 token already refreshed elsewhere`，重放会直接用上新令牌；
 4. 删除未命中（冷却期内或缓存已空）→ 抛不可重试的 `FeignAuthTokenException`，消息含 `token eviction skipped (cooldown or cache empty), request not retried`。
 
-> 静态 `request-headers` 与认证头同名时，最终请求里发出的是静态值而不是缓存令牌（见 8.1）。此时既不驱逐缓存，也不按「别处已刷新」重放，而是抛不可重试的 `FeignAuthTokenException`，消息含 `token eviction skipped (auth header overridden by static request-headers), request not retried`。
+> 静态 `request-headers` 或 `HeaderCustomizer` 覆盖、删除认证头，或把它变成多值时，`FeignAuthRequestInterceptor` 会在请求发送前抛 `FeignAuthConfigurationException`（见 8.1），请求不会到达远端，因此也不会进入这里的驱逐与重放流程。
 
-> 请求头缺失、有多个值、前缀不匹配或值为空白时，Feign 返回原响应对应的错误，保留缓存，也不重放。显式调用 `invalidateToken(serviceName, requestPath)` 仍可在冷却期外按键驱逐。自建 `TokenStore` 需要实现 `remove(key, expectedToken)` 才能按值比对。
+> 作为防御性校验，如果最终请求头缺失、有多个值、前缀不匹配或值为空白，Feign 仍返回原响应对应的错误，保留缓存，也不重放。显式调用 `invalidateToken(serviceName, requestPath)` 可在冷却期外按键驱逐。自建 `TokenStore` 需要实现 `remove(key, expectedToken)` 才能按值比对。
 
 同一 `{服务名}:{clientId}` 的驱逐有 **30 秒冷却**（**常量**，硬编码）：
 
@@ -1881,6 +1883,7 @@ logging:
 |---|---|
 | 一条 `FeignAuth` 日志都没有，对端直接 401 | 没挂 `configuration = FeignClientConfig.class` → 见 [4.2](#42-声明-feignclient) |
 | 抛 `no service config matched` | target 与 `base-url` 对不齐 → 见 [13.2](#132-报错索引) |
+| 抛 `auth header ... was overwritten, removed or multiplied` | 静态 `request-headers` 或 `HeaderCustomizer` 修改了认证头，请求未发出 → 见 [8.1](#81-注入管线与顺序) |
 | 有 `fetching new token` 但对端仍 401 | 令牌取到了但 Header 写法不对 → 检查 `token-header` / `token-prefix` |
 | 日志里反复 `fetching new token` + `eviction suppressed by cooldown` | 下游仍报告令牌过期，冷却期内跳过缓存驱逐 → 检查下游为何拒绝令牌 |
 | 启动期就失败 | 配置校验类错误 → 看异常里的配置键名 |
@@ -1901,7 +1904,7 @@ GET feign-auth:token:<服务名>:<clientId>
 
 ### 13.2 报错索引
 
-Feign 调用在取号阶段失败时，已经归类的 `FeignAuthConfigurationException` 和 `FeignAuthTokenException` 原样抛出。前者应修正配置；后者可根据具体原因决定是否降级。未归类的底层异常只包装一次，`cause` 直接指向原异常。
+Feign 调用在请求预处理、取号或响应处理阶段失败时，已经归类的 `FeignAuthConfigurationException` 和 `FeignAuthTokenException` 原样抛出。前者应修正配置；后者可根据具体原因决定是否降级。未归类的底层异常只包装一次，`cause` 直接指向原异常。
 
 **`FeignAuthTokenException` 是 `feign.FeignException` 的子类**，因此使用方既有的 `catch (FeignException e)`、`@ExceptionHandler(FeignException.class)` 与按 `e.status()` 分支的逻辑都能直接接住：
 
@@ -1922,6 +1925,7 @@ Feign 调用在取号阶段失败时，已经归类的 `FeignAuthConfigurationEx
 | `... have invalid auth config: <name> (unsupported auth.type '...')` | `auth.type` 拼错或未配置 | 改为 `oauth2` / `api-key` |
 | `... (auth config is missing, expected auth.type 'oauth2' or 'api-key')` | 服务下缺 `auth` | 补 `auth` 块 |
 | `FeignAuth: service '<name>' has no auth config` | 同上（拦截器侧防御） | 同上 |
+| `FeignAuth: auth header '<name>' for service '<name>' was overwritten, removed or multiplied` | 静态 `request-headers` 或 `HeaderCustomizer` 使最终认证头不再等于本次注入的单一原值 | 删除同名静态项，确保定制器保留认证头的单一原值。抛 `FeignAuthConfigurationException`，请求未发出 |
 | `FeignAuth: service '<name>' returned <状态码>, <说明>` | 远端返回 4xx/5xx，**且不是**被判定为令牌过期 | 按状态码定位：401 凭证无权、403 被拒、404 路径不存在、429 限流、5xx 远端不可用。异常本身是 `FeignException` 的子类，`e.status()` / `e.request()` / `e.contentUTF8()` 可直接用（正文最多 64 KiB）；cause 仍是 Feign 按状态码构造的 `FeignException` |
 | `FeignAuth [oauth2] failed to obtain token for service='...', path=...` | 取号失败日志；也是拦截器包装未归类异常时的消息 | 先看异常类型与消息，有 `cause` 时查看原始异常 |
 | `token-url is required for OAuth2 service baseUrl=...` | 没配 `token-url` | 补配置 |
@@ -1981,6 +1985,7 @@ Starter 的取号失败日志不会回显端点 URL 或响应正文；这不涵�
 - [ ] `fail-on-no-match` 保持默认 `true`；确需放行时记录到期时间与原因。
 - [ ] 未把有副作用的写请求放入 `retry.always-retry-methods` 或 `retry.path-prefixes`。确实需要重放时，服务端已提供幂等保障，且每次尝试复用相同幂等键。
 - [ ] `HeaderCustomizer` 无副作用（重试会重复执行）。
+- [ ] `request-headers` 与业务请求 `HeaderCustomizer` 未覆盖、删除认证头，也未把认证头变成多值。
 - [ ] 多实例部署使用 `cache.provider: redis`，并确认 Redis 访问控制（令牌为明文）。
 - [ ] `cache.redis.key-prefix` 按应用隔离，避免与其他系统共用键空间。
 - [ ] 已配置 `expired-token-statuses` 与（必要时）`response-status-field`，并覆盖真实网关行为。
