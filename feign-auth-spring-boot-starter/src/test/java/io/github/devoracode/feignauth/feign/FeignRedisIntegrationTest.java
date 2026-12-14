@@ -300,7 +300,8 @@ class FeignRedisIntegrationTest {
 	}
 
 	private static String cooldownKey(String prefix, String cacheKey) {
-		return prefix + "eviction-cooldown:{" + prefix + "token:" + cacheKey + "}:" + cacheKey;
+		// 单机 Redis 不做同槽约束，冷却键与文档的 Key 格式表一致
+		return prefix + "eviction-cooldown:" + cacheKey;
 	}
 
 	@Test

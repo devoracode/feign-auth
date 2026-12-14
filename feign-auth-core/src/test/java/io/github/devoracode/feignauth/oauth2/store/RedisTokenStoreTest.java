@@ -14,6 +14,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -47,6 +48,8 @@ class RedisTokenStoreTest {
 			"feign-auth:,svc:client}", "feign-auth:{}:,svc:client", "feign-auth:{,svc:client}"})
 	void sharedEvictionKeepsTheExistingTokenKeyAndUsesTheSameClusterSlot(String prefix, String cacheKey) {
 		StringRedisTemplate redisTemplate = mockTemplateWithValues();
+		// 模拟集群连接：只有集群模式才需要把冷却键与 Token 键放进同一个 slot
+		when(redisTemplate.execute(any(RedisCallback.class))).thenReturn(Boolean.TRUE);
 		FeignAuthProperties.Redis config = new FeignAuthProperties.Redis();
 		config.setKeyPrefix(prefix);
 		RedisTokenStore store = new RedisTokenStore(redisTemplate, config);
@@ -63,6 +66,22 @@ class RedisTokenStoreTest {
 		assertThat(keys.get(0)).isEqualTo(prefix + "token:" + cacheKey);
 		assertThat(keys.get(1)).contains("eviction-cooldown:").isNotEqualTo(keys.get(0));
 		assertThat(SlotHash.getSlot(keys.get(1))).isEqualTo(SlotHash.getSlot(keys.get(0)));
+	}
+
+	@Test
+	void singleNodeCooldownKeyMatchesDocumentedFormat() {
+		StringRedisTemplate redisTemplate = mockTemplateWithValues();
+		when(redisTemplate.execute(any(RedisCallback.class))).thenReturn(Boolean.FALSE);
+		RedisTokenStore store = new RedisTokenStore(redisTemplate, new FeignAuthProperties.Redis());
+		String hash = sha1Hex("used-token");
+		when(redisTemplate.execute(any(RedisScript.class), any(), eq(hash), eq("30000"))).thenReturn(1L);
+
+		assertThat(store.evict("svc:client", "used-token", 30_000L)).isEqualTo(EvictionResult.EVICTED);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<String>> keysCaptor = ArgumentCaptor.forClass(List.class);
+		verify(redisTemplate).execute(any(RedisScript.class), keysCaptor.capture(), eq(hash), eq("30000"));
+		assertThat(keysCaptor.getValue().get(1)).isEqualTo("feign-auth:eviction-cooldown:svc:client");
 	}
 
 	@Test

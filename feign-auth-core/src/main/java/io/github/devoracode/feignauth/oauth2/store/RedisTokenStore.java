@@ -5,7 +5,9 @@ import io.github.devoracode.feignauth.oauth2.OAuth2AccessToken;
 import io.github.devoracode.feignauth.support.JsonUtils;
 import io.github.devoracode.feignauth.support.RedisKeySlots;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.connection.RedisClusterConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.serializer.SerializationException;
@@ -61,6 +63,9 @@ public class RedisTokenStore implements SharedEvictionTokenStore {
 	private final StringRedisTemplate redisTemplate;
 
 	private final String keyPrefix;
+
+	// 集群判定只探测一次，与 RedisLockProvider 共用同一口径；单机 Redis 不需要同槽约束
+	private volatile Boolean clustered;
 
 	public RedisTokenStore(RedisConnectionFactory connectionFactory, FeignAuthProperties.Redis redis) {
 		this(new StringRedisTemplate(connectionFactory), redis);
@@ -182,8 +187,23 @@ public class RedisTokenStore implements SharedEvictionTokenStore {
 		return keyPrefix + TOKEN_SUFFIX + key;
 	}
 
+	/**
+	 * 驱逐冷却键：单机 Redis 使用文档约定的
+	 * {@code {key-prefix}eviction-cooldown:{serviceName}:{clientId}}；只有集群模式且与 Token 键
+	 * 不同槽时才加 hash tag，保证 Lua 脚本里的两个键可在一个槽内执行。
+	 */
 	final String cooldownKey(String key, String tokenKey) {
-		return RedisKeySlots.colocatedKey(keyPrefix, EVICTION_COOLDOWN_SUFFIX, key, tokenKey);
+		String cooldownKey = keyPrefix + EVICTION_COOLDOWN_SUFFIX + key;
+		if (RedisKeySlots.sameSlot(cooldownKey, tokenKey)) {
+			return cooldownKey;
+		}
+		Boolean cluster = this.clustered;
+		if (cluster == null) {
+			cluster = Boolean.TRUE.equals(redisTemplate.execute(
+					(RedisCallback<Boolean>) connection -> connection instanceof RedisClusterConnection));
+			this.clustered = cluster;
+		}
+		return cluster ? RedisKeySlots.colocatedKey(keyPrefix, EVICTION_COOLDOWN_SUFFIX, key, tokenKey) : cooldownKey;
 	}
 
 	/** 仅当键里仍是本次读到的值时才删除。 */

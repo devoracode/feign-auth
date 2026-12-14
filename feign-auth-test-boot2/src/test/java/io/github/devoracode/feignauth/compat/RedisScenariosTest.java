@@ -44,8 +44,7 @@ class RedisScenariosTest {
 
 	private static final String LOCK_KEY = "feign-auth-compat:lock:order:order-client";
 
-	private static final String COOLDOWN_KEY =
-			"feign-auth-compat:eviction-cooldown:{feign-auth-compat:token:order:order-client}:order:order-client";
+	private static final String COOLDOWN_KEY = "feign-auth-compat:eviction-cooldown:order:order-client";
 
 	@Autowired
 	private OrderClient orderClient;
