@@ -173,7 +173,7 @@ Feign 业务请求
 <dependency>
     <groupId>io.github.devoracode</groupId>
     <artifactId>feign-auth-spring-boot-starter</artifactId>
-    <version>2.2.0</version>
+    <version>2.3.0</version>
 </dependency>
 
 <!-- OpenFeign：使用方自行提供 -->
@@ -192,7 +192,7 @@ Feign 业务请求
 ### 3.2 Gradle
 
 ```groovy
-implementation 'io.github.devoracode:feign-auth-spring-boot-starter:2.2.0'
+implementation 'io.github.devoracode:feign-auth-spring-boot-starter:2.3.0'
 implementation 'org.springframework.cloud:spring-cloud-starter-openfeign'
 
 // 仅 provider: redis 需要
@@ -228,7 +228,7 @@ mvn -pl feign-auth-spring-boot-starter -am test \
 mvn dependency:tree -Dincludes=io.github.devoracode
 ```
 
-应输出 `io.github.devoracode:feign-auth-spring-boot-starter:jar:2.2.0`、它传递依赖的 `io.github.devoracode:feign-auth-core`，以及 `org.apache.httpcomponents:httpclient`（取号用的，不需要你声明）。
+应输出 `io.github.devoracode:feign-auth-spring-boot-starter:jar:2.3.0`、它传递依赖的 `io.github.devoracode:feign-auth-core`，以及 `org.apache.httpcomponents:httpclient`（取号用的，不需要你声明）。
 
 ### 3.4 安装后如何确认生效
 
@@ -602,7 +602,7 @@ token-prefix: "Bearer "     # 结果为 Authorization: Bearer eyJ...
 | `redis.lock-ttl-seconds` | long | `30` | 成功获取 Redis 锁后的租期，单位为秒；必须大于 `0`。应不小于三个 HTTP 超时之和（取号的最坏耗时），否则启动时告警 |
 | `redis.lock-wait-timeout` | Duration | `10s` | 获取 Redis 锁的最长等待时间；必须 ≥ 1ms。本地锁固定等待 10 秒，不受此项影响 |
 
-`feign-auth.cache.provider` 只接受 `local` 与 `redis`（**不区分大小写**，与 Spring `@ConditionalOnProperty` 的匹配口径一致）；拼错或配成空值时启动即抛 `FeignAuthConfigurationException` 并给出实际值。否则两组 Bean 的装配条件都不成立，报错只会指向「没有 RedisConnectionFactory」这一与根因无关的方向。
+`feign-auth.cache.provider` 只接受 `local` 与 `redis`（**不区分大小写，但首尾空白不会被忽略**，与 Spring `@ConditionalOnProperty` 的匹配口径一致）；拼错、带首尾空白或配成空值时启动即抛 `FeignAuthConfigurationException` 并给出实际值。否则两组 Bean 的装配条件都不成立，报错只会指向「没有 RedisConnectionFactory」这一与根因无关的方向。
 
 **Redis Key 格式**：
 
@@ -610,8 +610,9 @@ token-prefix: "Bearer "     # 结果为 Authorization: Bearer eyJ...
 |---|---|---|
 | Token 缓存 | `{key-prefix}token:{serviceName}:{clientId}` | `feign-auth:token:order-service:my-client` |
 | 分布式锁 | `{key-prefix}lock:{serviceName}:{clientId}` | `feign-auth:lock:order-service:my-client` |
+| 驱逐冷却 | `{key-prefix}eviction-cooldown:{serviceName}:{clientId}` | `feign-auth:eviction-cooldown:order-service:my-client` |
 
-Redis Cluster 中，原锁键与 Token 键不同槽时，锁键改用 `lock-slot:` 命名空间与 Token 键同槽。此类集群升级时需统一切换实例版本，混合版本会各用一把锁。
+单机 Redis 使用上表的扁平键。Redis Cluster 中，原锁键与 Token 键不同槽时，锁键改用 `lock-slot:` 命名空间与 Token 键同槽；冷却键同样只在集群模式下通过 hash tag 与 Token 键同槽。此类集群升级时需统一切换实例版本，混合版本会各用一把锁。
 
 #### Redis 无 Lua 模式
 
@@ -1301,6 +1302,8 @@ auth:
 3. 冷却期外发现缓存里已是**别的**令牌（其他线程/实例已刷新）→ 不删除，同样抛 `RetryableException`，消息为 `OAuth2 token already refreshed elsewhere`，重放会直接用上新令牌；
 4. 删除未命中（冷却期内或缓存已空）→ 抛不可重试的 `FeignAuthTokenException`，消息含 `token eviction skipped (cooldown or cache empty), request not retried`。
 
+> 静态 `request-headers` 与认证头同名时，最终请求里发出的是静态值而不是缓存令牌（见 8.1）。此时既不驱逐缓存，也不按「别处已刷新」重放，而是抛不可重试的 `FeignAuthTokenException`，消息含 `token eviction skipped (auth header overridden by static request-headers), request not retried`。
+
 > 请求头缺失、有多个值、前缀不匹配或值为空白时，Feign 返回原响应对应的错误，保留缓存，也不重放。显式调用 `invalidateToken(serviceName, requestPath)` 仍可在冷却期外按键驱逐。自建 `TokenStore` 需要实现 `remove(key, expectedToken)` 才能按值比对。
 
 同一 `{服务名}:{clientId}` 的驱逐有 **30 秒冷却**（**常量**，硬编码）：
@@ -1479,7 +1482,7 @@ feign-auth:
 
 ## 11. 场景配方
 
-> 以下配置对应 2.2.0。以 `auth` 开头的 YAML 片段需要放到 `feign-auth.services.<name>.auth` 下；完整配置示例省略 `@FeignClient` 的 `name` 与方法，只保留关键部分。
+> 以下配置对应 2.3.0。以 `auth` 开头的 YAML 片段需要放到 `feign-auth.services.<name>.auth` 下；完整配置示例省略 `@FeignClient` 的 `name` 与方法，只保留关键部分。
 
 ### 11.1 IdP 协议适配
 
@@ -2080,7 +2083,7 @@ feign-auth.services.x.base-url → FEIGNAUTH_SERVICES_X_BASEURL（新）
 11. **服务发现（负载均衡名）通常无法匹配**：匹配依赖 target 的真实 scheme/host/port，请显式给 `url` 或接受 `fail-on-no-match` 的放行语义。
 12. **`token-field` 只支持对象键路径**，不支持数组下标。
 13. **`@FeignClient` 的 `name` 与配置中的服务名无绑定**：服务名只用于配置引用、缓存键、日志与定制器。
-14. **2.2.0 的兼容范围**：Spring Boot 2.2.x ~ 3.5.x（Boot 3 需 JDK 17）；CI 矩阵逐个小版本验证（JDK 8 下 Boot 2.2–2.7，JDK 17 下 Boot 3.0–3.5）。
+14. **2.3.0 的兼容范围**：Spring Boot 2.2.x ~ 3.5.x（Boot 3 需 JDK 17）；CI 矩阵逐个小版本验证（JDK 8 下 Boot 2.2–2.7，JDK 17 下 Boot 3.0–3.5）。
 
 ---
 
