@@ -152,17 +152,20 @@ class ServiceMatcherTest {
 	}
 
 	@Test
-	void fallbackConflictIsReportedOnlyAtTheMostSpecificBasePath() {
+	void fallbackConflictIsReportedEvenWhenAPrefixMatches() {
 		String baseUrl = "https://api.example.com";
 		ServiceMatcher matcher = new ServiceMatcher(properties(
 				service("default-a", baseUrl + "/api/v1/", "api-key"),
 				service("default-b", "HTTPS://API.EXAMPLE.COM:443/api//v1", "api-key"),
-				service("orders", baseUrl + "/api/v1/orders", "api-key")));
+				service("orders", baseUrl + "/api/v1", "api-key", "/orders")));
 
 		assertThatThrownBy(() -> matcher.match(baseUrl, "/api/v1/other"))
 				.isInstanceOf(FeignAuthConfigurationException.class)
 				.hasMessage("Multiple fallback services configured for baseUrl=" + baseUrl);
-		assertThat(matcher.match(baseUrl, "/api/v1/orders/1").getServiceName()).isEqualTo("orders");
+		// 同一作用域出现两个兜底就是非法配置，命中前缀的请求也不能静默通过
+		assertThatThrownBy(() -> matcher.match(baseUrl, "/api/v1/orders/1"))
+				.isInstanceOf(FeignAuthConfigurationException.class)
+				.hasMessage("Multiple fallback services configured for baseUrl=" + baseUrl);
 	}
 
 	@Test
@@ -216,6 +219,25 @@ class ServiceMatcherTest {
 
 		assertThat(matcher.match(baseUrl, "/api/orders/./1").getServiceName()).isEqualTo("default");
 		assertThat(matcher.match(baseUrl, "/api/orders/item%2F1").getServiceName()).isEqualTo("default");
+	}
+
+	@Test
+	void unusedAuthFieldsDoNotScopeCredentials() {
+		// 规格：OAuth2 忽略 auth.path-prefixes，API Key 忽略 auth.clients。
+		// 残留字段不能让纯兜底配置被当成路径作用域，否则带歧义段的请求会被静默跳过
+		String baseUrl = "https://api.example.com";
+		FeignAuthProperties.Service oauth2 = service("oauth2-service", baseUrl, "oauth2").getValue();
+		oauth2.getAuth().setClients(Collections.singletonList(client("default")));
+		oauth2.getAuth().setPathPrefixes(Collections.singletonList("/api/orders"));
+
+		FeignAuthProperties.Service apiKey = service("api-key-service", baseUrl, "api-key").getValue();
+		apiKey.getAuth().setClients(Collections.singletonList(client("leftover", "/api/orders")));
+
+		ServiceMatcher oauth2Matcher = new ServiceMatcher(properties(entry("oauth2-service", oauth2)));
+		assertThat(oauth2Matcher.match(baseUrl, "/api/orders/./1").getServiceName()).isEqualTo("oauth2-service");
+
+		ServiceMatcher apiKeyMatcher = new ServiceMatcher(properties(entry("api-key-service", apiKey)));
+		assertThat(apiKeyMatcher.match(baseUrl, "/api/orders/./1").getServiceName()).isEqualTo("api-key-service");
 	}
 
 	@Test

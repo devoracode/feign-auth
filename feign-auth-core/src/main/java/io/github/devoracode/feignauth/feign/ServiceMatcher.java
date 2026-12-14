@@ -92,10 +92,14 @@ public class ServiceMatcher {
 			if (relativePath == null) {
 				continue;
 			}
+			FeignAuthProperties.Auth auth = service.getAuth();
+			// 认证类型每个请求只需解析一次，后续判定都用枚举比较：
+			// isApiKey()/isOAuth2() 各自都要重扫一遍枚举，而本方法每个请求都会执行
+			AuthType authType = (auth == null) ? null : AuthType.from(auth.getType());
 			// 凭证作用域由 base-url 路径段或 path-prefixes 限定时，穿越段能把请求送到另一个
 			// 前缀的目录下（/api/orders/../accounts），因此要拦；纯兜底配置的凭证覆盖整个
 			// authority，路径怎么写都在作用域内，不必拦
-			boolean pathScoped = !basePath.isEmpty() || authUsesPathPrefixes(service.getAuth());
+			boolean pathScoped = !basePath.isEmpty() || authUsesPathPrefixes(auth, authType);
 			if (pathScoped) {
 				if (ambiguousPath == null) {
 					ambiguousPath = AMBIGUOUS_PATH.matcher(requestPath).find();
@@ -104,15 +108,11 @@ public class ServiceMatcher {
 					continue;
 				}
 			}
-			FeignAuthProperties.Auth auth = service.getAuth();
 			if (auth == null) {
 				invalidConfigs = appendInvalidConfig(invalidConfigs, entry.getKey(),
 						" (auth config is missing, expected auth.type 'oauth2' or 'api-key')");
 				continue;
 			}
-			// 认证类型每个请求只需解析一次，后续判定都用枚举比较：
-			// isApiKey()/isOAuth2() 各自都要重扫一遍枚举，而本方法每个请求都会执行
-			AuthType authType = AuthType.from(auth.getType());
 			if (authType == null) {
 				invalidConfigs = appendInvalidConfig(invalidConfigs, entry.getKey(),
 						" (unsupported auth.type '" + auth.getType() + "', expected 'oauth2' or 'api-key')");
@@ -153,18 +153,15 @@ public class ServiceMatcher {
 			return null;
 		}
 
-		if (bestPrefixMatch != null) {
-			if (ambiguousPrefixMatch) {
-				throw new FeignAuthConfigurationException(
-						"Multiple services matched requestPath=" + requestPath + " for baseUrl=" + baseUrl);
-			}
-			return bestPrefixMatch;
+		if (bestPrefixMatch != null && ambiguousPrefixMatch) {
+			throw new FeignAuthConfigurationException(
+					"Multiple services matched requestPath=" + requestPath + " for baseUrl=" + baseUrl);
 		}
-
+		// 兜底冲突也是配置错误：不能因为这次请求恰好命中了前缀就静默接受非法配置
 		if (ambiguousFallbackMatch) {
 			throw new FeignAuthConfigurationException("Multiple fallback services configured for baseUrl=" + baseUrl);
 		}
-		return fallbackMatch;
+		return bestPrefixMatch != null ? bestPrefixMatch : fallbackMatch;
 	}
 
 	/** 非法配置信息只在最终抛出异常时才会被读取，因此按需拼接，成功路径上不分配集合。 */
@@ -188,12 +185,14 @@ public class ServiceMatcher {
 	}
 
 	/** 凭证是否按请求路径选取：API Key 看 auth.path-prefixes，OAuth2 看非默认 Client 的前缀。 */
-	private static boolean authUsesPathPrefixes(FeignAuthProperties.Auth auth) {
-		if (auth == null) {
+	private static boolean authUsesPathPrefixes(FeignAuthProperties.Auth auth, AuthType authType) {
+		if (auth == null || authType == null) {
 			return false;
 		}
-		if (auth.getPathPrefixes() != null && !auth.getPathPrefixes().isEmpty()) {
-			return true;
+		// 未使用的字段会被忽略：OAuth2 下残留的 auth.path-prefixes 与 API Key 下残留的 clients
+		// 都不能改变凭证作用域，否则请求会在命中兜底前被当成越界路径跳过
+		if (authType == AuthType.API_KEY) {
+			return auth.getPathPrefixes() != null && !auth.getPathPrefixes().isEmpty();
 		}
 		if (auth.getClients() == null) {
 			return false;
