@@ -93,7 +93,19 @@ public final class FeignAuthStatusHandler implements ErrorDecoder {
 	private Exception handleExpiredToken(String methodKey, Response response, ResolvedService resolved,
 			ResolvedRequest request, Integer detectedStatus, ResponseBodyReader.BodyPreview bodyPreview) {
 
-		String usedToken = usedAccessToken(response.request(), authOf(resolved));
+		FeignAuthProperties.Auth auth = authOf(resolved);
+		if (authHeaderOverridden(auth)) {
+			// 同名静态头会覆盖认证值：最终请求里根本没有缓存令牌，按值驱逐必然落空，
+			// 更不能据此判定「别处已刷新」——重放只会再发一次同样的请求
+			String message = failureMessage(resolved.getServiceName(), detectedStatus,
+					"OAuth2 token eviction skipped (auth header overridden by static request-headers),"
+							+ " request not retried");
+			if (log.isWarnEnabled()) {
+				log.warn(message);
+			}
+			return remoteError(methodKey, ResponseBodyReader.bounded(response, bodyPreview), message);
+		}
+		String usedToken = usedAccessToken(response.request(), auth);
 		if (usedToken == null) {
 			String message = failureMessage(resolved.getServiceName(), detectedStatus,
 					"OAuth2 token eviction skipped (request token unavailable), request not retried");
@@ -127,6 +139,26 @@ public final class FeignAuthStatusHandler implements ErrorDecoder {
 			log.warn(message);
 		}
 		return retryable(response, message);
+	}
+
+	/**
+	 * 静态 {@code request-headers} 是否与认证头同名。
+	 *
+	 * <p>同名时拦截器会先写认证值、再被静态值覆盖（README「写入次序」），
+	 * 最终请求头里的值并非令牌缓存发出的令牌，不能拿来驱逐。
+	 */
+	private static boolean authHeaderOverridden(FeignAuthProperties.Auth auth) {
+		if (auth == null || auth.getRequestHeaders() == null) {
+			return false;
+		}
+		String headerName = auth.resolveHeaderName();
+		for (Map.Entry<String, String> configured : auth.getRequestHeaders().entrySet()) {
+			// 值为 null 的条目会被 HeaderManager 跳过，不会真正覆盖认证头
+			if (configured.getValue() != null && headerName.equalsIgnoreCase(configured.getKey())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
