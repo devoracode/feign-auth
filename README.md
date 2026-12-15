@@ -174,7 +174,7 @@ Feign 业务请求
 <dependency>
     <groupId>io.github.devoracode</groupId>
     <artifactId>feign-auth-spring-boot-starter</artifactId>
-    <version>2.3.0</version>
+    <version>2.4.0</version>
 </dependency>
 
 <!-- OpenFeign：使用方自行提供 -->
@@ -193,7 +193,7 @@ Feign 业务请求
 ### 3.2 Gradle
 
 ```groovy
-implementation 'io.github.devoracode:feign-auth-spring-boot-starter:2.3.0'
+implementation 'io.github.devoracode:feign-auth-spring-boot-starter:2.4.0'
 implementation 'org.springframework.cloud:spring-cloud-starter-openfeign'
 
 // 仅 provider: redis 需要
@@ -229,7 +229,7 @@ mvn -pl feign-auth-spring-boot-starter -am test \
 mvn dependency:tree -Dincludes=io.github.devoracode
 ```
 
-应输出 `io.github.devoracode:feign-auth-spring-boot-starter:jar:2.3.0`、它传递依赖的 `io.github.devoracode:feign-auth-core`，以及 `org.apache.httpcomponents:httpclient`（取号用的，不需要你声明）。
+应输出 `io.github.devoracode:feign-auth-spring-boot-starter:jar:2.4.0`、它传递依赖的 `io.github.devoracode:feign-auth-core`，以及 `org.apache.httpcomponents:httpclient`（取号用的，不需要你声明）。
 
 ### 3.4 安装后如何确认生效
 
@@ -603,7 +603,7 @@ token-prefix: "Bearer "     # 结果为 Authorization: Bearer eyJ...
 | `redis.key-prefix` | String | `feign-auth:` | Redis 键前缀（命名空间）；不能为 `null`。实现会自行拼 `token:` 与 `lock:`，前缀里不要重复这两个后缀 |
 | `redis.lock-max-retries` | int | `60` | 获取 Redis 锁失败后的最大重试次数；`0` 表示只尝试一次 |
 | `redis.lock-ttl-seconds` | long | `30` | 成功获取 Redis 锁后的租期，单位为秒；必须大于 `0`。应不小于三个 HTTP 超时之和（取号的最坏耗时），否则启动时告警 |
-| `redis.lock-wait-timeout` | Duration | `10s` | 获取 Redis 锁的最长等待时间；必须 ≥ 1ms。本地锁固定等待 10 秒，不受此项影响 |
+| `redis.lock-wait-timeout` | Duration | `10s` | 获取 Redis 锁的最长等待时间；必须 ≥ 1ms。本地锁按 `feign-auth.http.*` 自动计算，不受此项影响 |
 
 `feign-auth.cache.provider` 只接受 `local` 与 `redis`（**不区分大小写，但首尾空白不会被忽略**，与 Spring `@ConditionalOnProperty` 的匹配口径一致）；拼错、带首尾空白或配成空值时启动即抛 `FeignAuthConfigurationException` 并给出实际值。否则两组 Bean 的装配条件都不成立，报错只会指向「没有 RedisConnectionFactory」这一与根因无关的方向。
 
@@ -1236,9 +1236,9 @@ feign-auth:
 
 - 每个 key 一把公平锁：不存在两个 key 抢同一把锁的「假冲突」，慢的 token 端点不会拖住无关服务
 - 锁对象按引用计数回收：持锁与排队中的线程都计入引用，计数归零才移除条目，不会在仍有线程排队时换用新锁；映射表大小只与同时在用的 key 数量有关
-- 等待上限固定 10 秒，不可配置；超时抛 `Failed to acquire lock for key: <key>`，不再无限阻塞业务线程
-- 本地锁**没有租期**，不会因超时被强行剥夺：回调卡死时该 key 的后续调用会等满 10 秒后失败，而不是让两个线程同时取号。持锁超过 10 秒时记一条 WARN（`FeignAuth [local-lock] callable exceeded lock hold limit for key: ...`），用于定位是哪个 key 卡住
-- **启动期**也会检查等待预算与超时的关系：取号的最坏耗时（三个 HTTP 超时之和）超过固定 10 秒的等待上限时打一条 WARN——默认 5 + 5 + 10 = 20s 即会触发。慢取号期间同键的并发调用会等锁超时而失败；IdP 正常就慢的话请调小 `feign-auth.http.*` 超时。只告警不拦启动
+- 等待上限按取号 HTTP 超时自动计算：`max(10s, connection-request + connect + socket + 1s)`，默认 5 + 5 + 10 + 1 = 21 秒；超时抛 `Failed to acquire lock for key: <key>`，不再无限阻塞业务线程
+- 本地锁**没有租期**，不会因超时被强行剥夺：回调卡死时该 key 的后续调用会等满等待上限后失败，而不是让两个线程同时取号。持锁超过等待上限时记一条 WARN（`FeignAuth [local-lock] callable exceeded lock hold limit for key: ...`），用于定位是哪个 key 卡住
+- **启动期不再需要固定等待上限告警**：本地锁上限与三个 HTTP 超时同源，调整 `feign-auth.http.*` 时会同步变化；Redis 锁的租期检查见下
 
 **Redis 锁参数**（配置位于 `feign-auth.cache.redis`，仅影响内置 Redis 锁）：
 
@@ -1486,7 +1486,7 @@ feign-auth:
 
 ## 11. 场景配方
 
-> 以下配置对应 2.3.0。以 `auth` 开头的 YAML 片段需要放到 `feign-auth.services.<name>.auth` 下；完整配置示例省略 `@FeignClient` 的 `name` 与方法，只保留关键部分。
+> 以下配置对应 2.4.0。以 `auth` 开头的 YAML 片段需要放到 `feign-auth.services.<name>.auth` 下；完整配置示例省略 `@FeignClient` 的 `name` 与方法，只保留关键部分。
 
 ### 11.1 IdP 协议适配
 
@@ -1920,7 +1920,7 @@ Feign 调用在请求预处理、取号或响应处理阶段失败时，已经�
 | `Invalid Content-Type in token-request-headers: '...'` | Content-Type 无法解析 | 修正值 |
 | `Unsupported OAuth2 token request Content-Type: '...'` | 不是 JSON 族或表单 | 只支持这两类 |
 | `Unsupported OAuth2 token method: ...` | `method` 不是 get/post | 修正 |
-| `Failed to acquire lock for key: ...` | 锁等待超过 `lock-wait-timeout`（本地锁固定 10 秒）、达到 `lock-max-retries`，或取锁阶段的 Redis 故障（看 cause） | 检查是否有长事务占锁/Redis 故障，必要时调大 Redis 锁等待上限 |
+| `Failed to acquire lock for key: ...` | 锁等待超过 `lock-wait-timeout`（本地锁按 HTTP 超时自动计算，默认 21 秒）、达到 `lock-max-retries`，或取锁阶段的 Redis 故障（看 cause） | 检查是否有长事务占锁/Redis 故障，必要时调大 Redis 锁等待上限 |
 | `FeignAuth: token eviction failed for service='...'` | Redis 驱逐异常 | 看 cause |
 | `Service config not found: <name>` | 内部服务名与配置对不上 | 检查服务名拼写 |
 | `FeignAuth: invalid configuration feign-auth.services.<name>.base-url=<值>, must not be blank` | 该服务没配 `base-url`，永远匹配不到任何请求 | 补 `base-url` |
@@ -2055,7 +2055,7 @@ feign-auth.services.x.base-url → FEIGNAUTH_SERVICES_X_BASEURL（新）
 11. **服务发现（负载均衡名）通常无法匹配**：匹配依赖 target 的真实 scheme/host/port，请显式给 `url` 或接受 `fail-on-no-match` 的放行语义。
 12. **`token-field` 只支持对象键路径**，不支持数组下标。
 13. **`@FeignClient` 的 `name` 与配置中的服务名无绑定**：服务名只用于配置引用、缓存键、日志与定制器。
-14. **2.3.0 的兼容范围**：Spring Boot 2.2.x ~ 3.5.x（Boot 3 需 JDK 17）；CI 矩阵逐个小版本验证（JDK 8 下 Boot 2.2–2.7，JDK 17 下 Boot 3.0–3.5）。
+14. **2.4.0 的兼容范围**：Spring Boot 2.2.x ~ 3.5.x（Boot 3 需 JDK 17）；CI 矩阵逐个小版本验证（JDK 8 下 Boot 2.2–2.7，JDK 17 下 Boot 3.0–3.5）。
 
 ---
 
