@@ -1,49 +1,144 @@
-# This workflow will build a package using Maven and then publish it to GitHub packages when a release is created
-# For more information see: https://github.com/actions/setup-java/blob/main/docs/advanced-usage.md#apache-maven-with-a-settings-path
+# 发布门禁：tag 必须与 POM 版本一致，测试与打包必须在 deploy 之前通过。
+# 原来的发布 job 直接 deploy -DskipTests，既没有依赖 CI，也不校验 tag 与版本，
+# 从任意 HEAD 创建 release 都可能发布未测试产物或重复发布同一组坐标。
 
 name: Release to Maven Central
 
 on:
   release:
-    types: [created]
+    # created 对草稿 release 也会触发，published 对预发布也会触发；
+    # released 只在正式发布或预发布转为正式版时触发，避免提前上传不可撤回的版本
+    types: [released]
 
 jobs:
-  build:
-
+  verify:
+    name: Verify release candidate
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
+    services:
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
 
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up JDK 8
-      uses: actions/setup-java@v4
-      with:
-        java-version: '8'
-        distribution: 'temurin'
-        server-id: central
-        server-username: CENTRAL_USERNAME
-        server-password: CENTRAL_PASSWORD
-        gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
-        gpg-passphrase: GPG_PASSPHRASE
-    - name: Show Maven environment
-      run: |
-        java -version
-        mvn -version
-    - name: Clean
-      run: mvn --batch-mode clean
+      - uses: actions/checkout@v4
+        with:
+          # release 事件默认检出默认分支的最新提交，而不是 tag 指向的提交；
+          # 显式按 tag 检出并取全量历史，后面的 tag/版本校验才有意义
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
 
-    - name: Publish to Maven Central
-      # 多模块：只发布 feign-auth-core 与 feign-auth-spring-boot-starter，
-      # -am 会自动带上根 POM（子模块的 parent，必须一并上传）；
-      # 两个 feign-auth-test-* 兼容模块不进 reactor（JDK 8 下 boot3-tests profile 也不会激活）。
-      # 发布专属插件（sources/javadoc jar、GPG 签名、Central 上传）都在 release profile 里，
-      # 不带 -Prelease 就只会 build 出未签名的裸 jar 并上传失败
-      run: >
-        mvn --batch-mode --no-transfer-progress deploy -DskipTests -Prelease
-        -pl feign-auth-core,feign-auth-spring-boot-starter -am
-      env:
-        CENTRAL_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
-        CENTRAL_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
-        GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+      - name: Set up JDK 8
+        uses: actions/setup-java@v4
+        with:
+          java-version: '8'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Check tag matches POM version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG#v}"
+          # -N 只求值根 POM，避免多模块 reactor 把每个子模块的版本都打印出来
+          pom_version="$(mvn --batch-mode --no-transfer-progress -N help:evaluate \
+            -Dexpression=project.version -q -DforceStdout | tr -d '\r')"
+          if [ "$tag" != "$pom_version" ]; then
+            echo "::error::release tag '$RELEASE_TAG' does not match POM version '$pom_version'"
+            exit 1
+          fi
+          case "$pom_version" in
+            *-SNAPSHOT)
+              echo "::error::Maven Central does not accept SNAPSHOT version '$pom_version'"
+              exit 1
+              ;;
+          esac
+          # 子模块的 parent 版本是硬编码的；只改根 POM 时 Maven 会静默解析已发布的旧 parent，
+          # 产物会带着旧的 dependencyManagement 发布出去，所以必须逐个校验
+          for module_pom in \
+            feign-auth-core/pom.xml \
+            feign-auth-spring-boot-starter/pom.xml \
+            feign-auth-test-boot2/pom.xml \
+            feign-auth-test-boot3/pom.xml; do
+            parent_version="$(sed -n '/<parent>/,/<\/parent>/p' "$module_pom" \
+              | awk -F'[<>]' '/<version>/{print $3; exit}')"
+            if [ "$parent_version" != "$pom_version" ]; then
+              echo "::error::$module_pom declares parent version '$parent_version', expected '$pom_version'"
+              exit 1
+            fi
+          done
+          tag_commit="$(git rev-parse "${RELEASE_TAG}^{commit}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [ "$tag_commit" != "$head_commit" ]; then
+            echo "::error::release tag '$RELEASE_TAG' points to $tag_commit, but HEAD is $head_commit"
+            exit 1
+          fi
+
+      - name: Show Maven environment
+        run: |
+          java -version
+          mvn -version
+
+      - name: Verify release candidate
+        env:
+          REDIS_PORT: ${{ job.services.redis.ports[6379] }}
+        run: |
+          set -euo pipefail
+          : "${REDIS_PORT:?Redis service port is required}"
+          # -Prelease 会构建 sources/javadoc jar，提前暴露发布专属的构建问题；
+          # 签名只在 deploy job 做，verify 阶段跳过 GPG，避免这里依赖发布密钥
+          mvn --batch-mode --no-transfer-progress verify -Prelease -Dgpg.skip=true \
+            -pl feign-auth-core,feign-auth-spring-boot-starter -am \
+            "-Dfeign-auth.test.redis-port=$REDIS_PORT"
+
+  deploy:
+    name: Deploy to Maven Central
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+
+      - name: Set up JDK 8
+        uses: actions/setup-java@v4
+        with:
+          java-version: '8'
+          distribution: 'temurin'
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: GPG_PASSPHRASE
+
+      - name: Show Maven environment
+        run: |
+          java -version
+          mvn -version
+
+      - name: Publish to Maven Central
+        # 多模块：只发布 feign-auth-core 与 feign-auth-spring-boot-starter，
+        # -am 会自动带上根 POM（子模块的 parent，必须一并上传）；
+        # 两个 feign-auth-test-* 兼容模块不进 reactor（JDK 8 下 boot3-tests profile 也不会激活）。
+        # 发布专属插件（sources/javadoc jar、GPG 签名、Central 上传）都在 release profile 里，
+        # 不带 -Prelease 就只会 build 出未签名的裸 jar 并上传失败。
+        # -DskipTests 只在这里使用：verify job 已跑过测试，deploy 只负责签名与上传。
+        run: >
+          mvn --batch-mode --no-transfer-progress deploy -DskipTests -Prelease
+          -pl feign-auth-core,feign-auth-spring-boot-starter -am
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
