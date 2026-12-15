@@ -87,10 +87,10 @@ final class FeignAuthPropertiesValidator {
 	 *
 	 * <p>Redis 锁是一次性租期（{@code SETNX uuid EX lock-ttl-seconds}），取号在锁的保护下同步进行；
 	 * 租期短于最坏耗时时锁会在回调中途到期，别的实例能拿到锁并重复取一次号，令牌端点流量翻倍，
-	 * 而这正是这把锁要防的事。本地锁没有租期（{@code ReentrantLock} 持有到回调结束），但有固定
-	 * 10 秒的等待上限，超时后同键的并发调用会直接失败，防击穿逻辑把「等缓存」变成了「等失败」。
+	 * 而这正是这把锁要防的事。本地锁没有租期（{@code ReentrantLock} 持有到回调结束），等待上限由
+	 * 取号 HTTP 超时自动派生，不需要再做固定值与最坏耗时的一致性告警。
 	 *
-	 * <p>两种情况都只记 WARN 不拦启动：配置本身仍能工作，拦启动会让升级直接失败。
+	 * <p>Redis 租期不足只记 WARN 不拦启动：配置本身仍能工作，拦启动会让升级直接失败。
 	 */
 	private static void warnIfTokenRequestExceedsLockBudget(FeignAuthProperties.Http http,
 			FeignAuthProperties.Cache cache) {
@@ -99,23 +99,17 @@ final class FeignAuthPropertiesValidator {
 		long connectMillis = HttpTimeouts.toMillis(HTTP_PREFIX + "connect-timeout", http.getConnectTimeout());
 		long socketMillis = HttpTimeouts.toMillis(HTTP_PREFIX + "socket-timeout", http.getSocketTimeout());
 		long worstCaseMillis = connectionRequestMillis + connectMillis + socketMillis;
-		if (isRedisProvider(cache)) {
-			long leaseSeconds = cache.getRedis().getLockTtlSeconds();
-			if (leaseSeconds * 1000L < worstCaseMillis && log.isWarnEnabled()) {
-				log.warn("FeignAuth: feign-auth.cache.redis.lock-ttl-seconds={}s ({}ms) is shorter than the worst-case"
-					+ " token request time ({}ms = feign-auth.http.connection-request-timeout {}ms"
-					+ " + connect-timeout {}ms"
-					+ " + socket-timeout {}ms); the Redis lock may expire while the token is being fetched, and"
-					+ " another instance may fetch a duplicate token", leaseSeconds, leaseSeconds * 1000L,
-					worstCaseMillis, connectionRequestMillis, connectMillis, socketMillis);
-			}
+		if (!isRedisProvider(cache)) {
 			return;
 		}
-		if (worstCaseMillis > 10_000L && log.isWarnEnabled()) {
-			log.warn("FeignAuth: worst-case token request time ({}ms) exceeds the fixed local lock wait"
-				+ " (10000ms); concurrent callers on the same cache key will fail while a slow token"
-				+ " fetch is in progress; reduce feign-auth.http.* timeouts if the IdP is normally slow",
-				worstCaseMillis);
+		long leaseSeconds = cache.getRedis().getLockTtlSeconds();
+		if (leaseSeconds * 1000L < worstCaseMillis && log.isWarnEnabled()) {
+			log.warn("FeignAuth: feign-auth.cache.redis.lock-ttl-seconds={}s ({}ms) is shorter than the worst-case"
+				+ " token request time ({}ms = feign-auth.http.connection-request-timeout {}ms"
+				+ " + connect-timeout {}ms"
+				+ " + socket-timeout {}ms); the Redis lock may expire while the token is being fetched, and"
+				+ " another instance may fetch a duplicate token", leaseSeconds, leaseSeconds * 1000L,
+				worstCaseMillis, connectionRequestMillis, connectMillis, socketMillis);
 		}
 	}
 

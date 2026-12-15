@@ -106,8 +106,8 @@ public class FeignAuthAutoConfiguration {
 	@ConditionalOnMissingBean(LockProvider.class)
 	@ConditionalOnProperty(prefix = "feign-auth.cache", name = "provider",
 		havingValue = "local", matchIfMissing = true)
-	public LockProvider lockProvider() {
-		return new LocalLockProvider();
+	public LockProvider lockProvider(FeignAuthProperties properties) {
+		return new LocalLockProvider(properties.resolvedLocalLockWaitTimeout());
 	}
 
 	// 两个 Redis Bean 必须待在 @ConditionalOnClass 守卫的嵌套类里，不能挂在外层类上：

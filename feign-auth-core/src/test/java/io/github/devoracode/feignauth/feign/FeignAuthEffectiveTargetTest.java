@@ -23,6 +23,7 @@ import org.springframework.http.HttpHeaders;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -194,7 +195,7 @@ class FeignAuthEffectiveTargetTest {
 		OAuth2TokenRequestClient tokenEndpoint = mock(OAuth2TokenRequestClient.class);
 		when(tokenEndpoint.requestToken("catalog", service, ordersClient)).thenReturn(token("orders-refreshed"));
 		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenEndpoint,
-			tokenStore, new LocalLockProvider());
+			tokenStore, new LocalLockProvider(Duration.ofSeconds(10)));
 		ServiceMatcher matcher = new ServiceMatcher(properties);
 		List<Request> requests = new ArrayList<>();
 		Orders orders = Feign.builder()

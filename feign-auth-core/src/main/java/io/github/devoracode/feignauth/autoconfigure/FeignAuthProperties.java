@@ -3,6 +3,7 @@ package io.github.devoracode.feignauth.autoconfigure;
 import io.github.devoracode.feignauth.support.AuthType;
 import io.github.devoracode.feignauth.support.CacheProvider;
 import io.github.devoracode.feignauth.support.ClientAuthentication;
+import io.github.devoracode.feignauth.support.HttpTimeouts;
 import io.github.devoracode.feignauth.support.RedisMode;
 import lombok.Getter;
 import lombok.Setter;
@@ -53,6 +54,20 @@ public class FeignAuthProperties implements InitializingBean {
 	@Override
 	public void afterPropertiesSet() {
 		FeignAuthPropertiesValidator.validate(this);
+	}
+
+	/**
+	 * 本地锁等待上限：取号 HTTP 最坏耗时（三个超时之和）再加 1 秒余量，最低 10 秒。
+	 * <p>默认配置为 5 + 5 + 10 = 20 秒，因此等待上限为 21 秒。
+	 * <p>例：{@code properties.resolvedLocalLockWaitTimeout()} 返回 {@code PT21S}。
+	 * @return 本地锁等待上限
+	 */
+	public Duration resolvedLocalLockWaitTimeout() {
+		long worstCaseMillis = (long) HttpTimeouts.toMillis("feign-auth.http.connection-request-timeout",
+				this.http.getConnectionRequestTimeout())
+			+ HttpTimeouts.toMillis("feign-auth.http.connect-timeout", this.http.getConnectTimeout())
+			+ HttpTimeouts.toMillis("feign-auth.http.socket-timeout", this.http.getSocketTimeout());
+		return Duration.ofMillis(Math.max(10_000L, worstCaseMillis + 1_000L));
 	}
 
 	/**
@@ -235,7 +250,7 @@ public class FeignAuthProperties implements InitializingBean {
 		private long lockTtlSeconds = 30L;
 
 		/**
-		 * 获取 Redis 锁的最长等待时间。本地锁固定等待 10 秒，不受此项影响。
+		 * 获取 Redis 锁的最长等待时间。本地锁按 {@code feign-auth.http.*} 自动计算，不受此项影响。
 		 * <p>例：{@code redis.setLockWaitTimeout(Duration.ofSeconds(5)); redis.getLockWaitTimeout();}。
 		 */
 		private Duration lockWaitTimeout = Duration.ofSeconds(10);

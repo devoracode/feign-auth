@@ -17,6 +17,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -216,7 +217,8 @@ class FeignAuthAutoConfigurationTest {
 				.withBean(io.github.devoracode.feignauth.oauth2.store.TokenStore.class,
 						io.github.devoracode.feignauth.oauth2.store.LocalTokenStore::new)
 				.withBean(io.github.devoracode.feignauth.oauth2.lock.LockProvider.class,
-						io.github.devoracode.feignauth.oauth2.lock.LocalLockProvider::new)
+						() -> new io.github.devoracode.feignauth.oauth2.lock.LocalLockProvider(
+								Duration.ofSeconds(10)))
 				.run(context -> assertThat(context).hasNotFailed());
 	}
 

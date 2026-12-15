@@ -5,6 +5,7 @@ import io.github.devoracode.feignauth.exception.FeignAuthTokenException;
 import io.github.devoracode.feignauth.feign.LogCaptures;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -17,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LocalLockProviderTest {
 
-	private final LocalLockProvider provider = new LocalLockProvider();
+	private final LocalLockProvider provider = new LocalLockProvider(Duration.ofSeconds(10));
 
 	@Test
 	void serializesConcurrentCallsForSameKey() throws Exception {
@@ -99,7 +100,7 @@ class LocalLockProviderTest {
 
 	@Test
 	void failsFastInsteadOfBlockingForeverWhenTheWaitTimeoutExpires() throws Exception {
-		LocalLockProvider shortWaitProvider = new LocalLockProvider(100L);
+		LocalLockProvider shortWaitProvider = new LocalLockProvider(Duration.ofMillis(100L));
 		CountDownLatch entered = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
 		ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -158,7 +159,7 @@ class LocalLockProviderTest {
 
 	@Test
 	void keepsLockEntryWhileCallersAreStillWaiting() throws Exception {
-		LocalLockProvider shortWaitProvider = new LocalLockProvider(5_000L);
+		LocalLockProvider shortWaitProvider = new LocalLockProvider(Duration.ofSeconds(5));
 		CountDownLatch entered = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
 		ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -193,7 +194,7 @@ class LocalLockProviderTest {
 
 	@Test
 	void warnsWhenCallableHoldsTheLockLongerThanTheLimit() throws Exception {
-		LocalLockProvider shortHoldProvider = new LocalLockProvider(5_000L, 50L);
+		LocalLockProvider shortHoldProvider = new LocalLockProvider(Duration.ofMillis(50L));
 		LogCaptures captures = LogCaptures.attach(LocalLockProvider.class);
 		try {
 			shortHoldProvider.execute("slow-key", () -> {

@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -37,7 +38,7 @@ class FeignAuthStatusHandlerTest {
 
 		CountingTokenRequestClient tokenRequestClient = new CountingTokenRequestClient();
 		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenRequestClient,
-				new LocalTokenStore(), new LocalLockProvider());
+				new LocalTokenStore(), new LocalLockProvider(Duration.ofSeconds(10)));
 		FeignAuthStatusHandler decoder = new FeignAuthStatusHandler(new ServiceMatcher(properties), tokenFetcher);
 
 		assertThat(tokenFetcher.getToken("measure", "/api/measure/read/1")).isEqualTo("token-1");
@@ -59,7 +60,7 @@ class FeignAuthStatusHandlerTest {
 
 		CountingTokenRequestClient tokenRequestClient = new CountingTokenRequestClient();
 		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenRequestClient,
-				new LocalTokenStore(), new LocalLockProvider());
+				new LocalTokenStore(), new LocalLockProvider(Duration.ofSeconds(10)));
 		FeignAuthStatusHandler decoder = new FeignAuthStatusHandler(new ServiceMatcher(properties), tokenFetcher);
 
 		assertThat(tokenFetcher.getToken("measure", "/api/measure/read/1")).isEqualTo("token-1");
@@ -81,7 +82,7 @@ class FeignAuthStatusHandlerTest {
 
 		CountingTokenRequestClient tokenRequestClient = new CountingTokenRequestClient();
 		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenRequestClient,
-				new LocalTokenStore(), new LocalLockProvider());
+				new LocalTokenStore(), new LocalLockProvider(Duration.ofSeconds(10)));
 		FeignAuthStatusHandler decoder = new FeignAuthStatusHandler(new ServiceMatcher(properties), tokenFetcher);
 
 		assertThat(tokenFetcher.getToken("measure", "/api/measure/read/1")).isEqualTo("token-1");
@@ -104,7 +105,7 @@ class FeignAuthStatusHandlerTest {
 
 		CountingTokenRequestClient tokenRequestClient = new CountingTokenRequestClient();
 		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenRequestClient,
-				new LocalTokenStore(), new LocalLockProvider());
+				new LocalTokenStore(), new LocalLockProvider(Duration.ofSeconds(10)));
 		FeignAuthStatusHandler decoder = new FeignAuthStatusHandler(new ServiceMatcher(properties), tokenFetcher);
 
 		Exception exception = decoder.decode("MeasureClient#getReading",
@@ -124,7 +125,7 @@ class FeignAuthStatusHandlerTest {
 
 		CountingTokenRequestClient tokenRequestClient = new CountingTokenRequestClient();
 		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenRequestClient,
-				new LocalTokenStore(), new LocalLockProvider());
+				new LocalTokenStore(), new LocalLockProvider(Duration.ofSeconds(10)));
 		FeignAuthStatusHandler decoder = new FeignAuthStatusHandler(new ServiceMatcher(properties), tokenFetcher);
 
 		LogCaptures warnings = LogCaptures.attach(FeignAuthStatusHandler.class);
@@ -151,7 +152,7 @@ class FeignAuthStatusHandlerTest {
 
 		CountingTokenRequestClient tokenRequestClient = new CountingTokenRequestClient();
 		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenRequestClient,
-				new LocalTokenStore(), new LocalLockProvider());
+				new LocalTokenStore(), new LocalLockProvider(Duration.ofSeconds(10)));
 		FeignAuthStatusHandler decoder = new FeignAuthStatusHandler(new ServiceMatcher(properties), tokenFetcher);
 
 		assertThat(tokenFetcher.getToken("measure", "/api/measure/read/1")).isEqualTo("token-1");
@@ -181,7 +182,7 @@ class FeignAuthStatusHandlerTest {
 
 		CountingTokenRequestClient tokenRequestClient = new CountingTokenRequestClient();
 		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenRequestClient,
-				new LocalTokenStore(), new LocalLockProvider());
+				new LocalTokenStore(), new LocalLockProvider(Duration.ofSeconds(10)));
 		FeignAuthStatusHandler decoder = new FeignAuthStatusHandler(new ServiceMatcher(properties), tokenFetcher);
 
 		assertThat(tokenFetcher.getToken("measure", "/api/measure/read/1")).isEqualTo("token-1");

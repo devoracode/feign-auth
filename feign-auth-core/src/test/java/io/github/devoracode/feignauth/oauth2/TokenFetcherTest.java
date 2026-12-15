@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -143,7 +144,7 @@ class TokenFetcherTest {
 		OAuth2TokenRequestClient tokenClient = mock(OAuth2TokenRequestClient.class);
 		when(tokenClient.requestToken(any(), any(), any())).thenReturn(token("t"));
 		TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenClient,
-				tokenStore, new LocalLockProvider());
+				tokenStore, new LocalLockProvider(Duration.ofSeconds(10)));
 
 		assertThatThrownBy(() -> tokenFetcher.getToken("svc", "/api/x"))
 				.isInstanceOf(FeignAuthTokenException.class)
@@ -253,7 +254,7 @@ class TokenFetcherTest {
 		try (OAuth2TokenRequestClient tokenClient = new OAuth2TokenRequestClient(
 				new OAuth2TokenResponseParser(), new HeaderManager(), transport)) {
 			TokenFetcher tokenFetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), tokenClient,
-					tokenStore, new LocalLockProvider());
+					tokenStore, new LocalLockProvider(Duration.ofSeconds(10)));
 
 			assertThatThrownBy(() -> tokenFetcher.getToken("svc", "/api/x"))
 					.isInstanceOf(FeignAuthTokenException.class)
@@ -268,7 +269,7 @@ class TokenFetcherTest {
 
 	private static TokenFetcher createTokenFetcher(FeignAuthProperties properties, TokenStore tokenStore) {
 		return new TokenFetcher(properties, new OAuth2ClientMatcher(), mock(OAuth2TokenRequestClient.class),
-				tokenStore, new LocalLockProvider());
+				tokenStore, new LocalLockProvider(Duration.ofSeconds(10)));
 	}
 
 	private static Map<String, FeignAuthProperties.Service> services(FeignAuthProperties.Service service) {

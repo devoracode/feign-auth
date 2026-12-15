@@ -516,7 +516,7 @@ class FeignAuthPropertiesTest {
 	@Test
 	void localCacheProviderDoesNotWarnAboutTheLockLease() {
 		// 本地锁没有租期（ReentrantLock 持有到回调结束），不检查租期这一项；
-		// 最坏耗时超出本地锁等待预算是另一条独立的 WARN，不属于租期检查
+		// 等待上限会随 HTTP 超时自动抬升，因此也不该再出现固定值不足的 WARN
 		FeignAuthProperties properties = new FeignAuthProperties();
 		properties.getCache().setProvider("local");
 		properties.getHttp().setSocketTimeout(Duration.ofSeconds(60));
@@ -533,21 +533,23 @@ class FeignAuthPropertiesTest {
 	}
 
 	@Test
-	void localLockWaitShorterThanTheWorstCaseTokenRequestIsWarned() {
-		// 本地锁等待固定 10s：默认 5 + 5 + 10 = 20s 的最坏取号耗时超出预算，
-		// 慢取号期间同键的并发调用会等锁超时而失败
+	void localLockWaitTimeoutIsDerivedFromHttpTimeouts() {
 		FeignAuthProperties properties = new FeignAuthProperties();
 
-		LogCaptures logs = LogCaptures.attach(FeignAuthPropertiesValidator.class);
-		try {
-			properties.afterPropertiesSet();
+		assertThat(properties.resolvedLocalLockWaitTimeout()).isEqualTo(Duration.ofSeconds(21));
 
-			assertThat(logs.contains(Level.WARN, "local lock wait")).isTrue();
-			assertThat(logs.contains(Level.WARN, "feign-auth.http")).isTrue();
-		}
-		finally {
-			logs.detach();
-		}
+		properties.getHttp().setSocketTimeout(Duration.ofSeconds(30));
+		assertThat(properties.resolvedLocalLockWaitTimeout()).isEqualTo(Duration.ofSeconds(41));
+	}
+
+	@Test
+	void localLockWaitTimeoutKeepsTenSecondFloor() {
+		FeignAuthProperties properties = new FeignAuthProperties();
+		properties.getHttp().setConnectTimeout(Duration.ofSeconds(2));
+		properties.getHttp().setConnectionRequestTimeout(Duration.ofSeconds(2));
+		properties.getHttp().setSocketTimeout(Duration.ofSeconds(3));
+
+		assertThat(properties.resolvedLocalLockWaitTimeout()).isEqualTo(Duration.ofSeconds(10));
 	}
 
 	@Test

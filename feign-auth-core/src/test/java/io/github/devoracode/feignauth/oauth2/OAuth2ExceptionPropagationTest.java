@@ -22,6 +22,7 @@ import org.springframework.data.redis.RedisConnectionFailureException;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.time.Duration;
 import java.util.Collections;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -121,7 +122,7 @@ class OAuth2ExceptionPropagationTest {
 		service.getAuth().setClients(Collections.singletonList(credentials));
 		properties.getServices().put("orders", service);
 		TokenFetcher fetcher = new TokenFetcher(properties, new OAuth2ClientMatcher(), this.tokenClient,
-				store, new LocalLockProvider());
+				store, new LocalLockProvider(Duration.ofSeconds(10)));
 		return Feign.builder().client(this.businessTransport)
 				.requestInterceptor(new FeignAuthRequestInterceptor(new ServiceMatcher(properties), fetcher,
 						this.headers, properties))

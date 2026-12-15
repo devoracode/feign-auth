@@ -4,6 +4,7 @@ import io.github.devoracode.feignauth.exception.FeignAuthConfigurationException;
 import io.github.devoracode.feignauth.exception.FeignAuthTokenException;
 import lombok.extern.slf4j.Slf4j;
 
+import java.time.Duration;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -15,15 +16,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * <p>每个 key 独占一把锁，不同 key 之间不存在分段冲突；锁对象随引用计数归零回收，
  * 因此映射表的大小只与同时在用的 key 数量有关。等待中的线程也计入引用，
  * 持锁线程释放后条目不会在仍有线程排队时被换掉。
+ * <p>等待上限由构造器传入；Starter 按取号 HTTP 超时自动计算，默认配置下为 21 秒。
  */
 @Slf4j
 public class LocalLockProvider implements LockProvider {
-
-	// 本地锁只用于进程内协调，等待上限固定为 10 秒，不暴露为配置项。
-	private static final long LOCK_WAIT_TIMEOUT_MILLIS = 10_000L;
-
-	// 与等待上限同值：持有者超过 10 秒时，同一 key 的后续调用已经等不到锁而失败。
-	private static final long HOLD_WARN_MILLIS = LOCK_WAIT_TIMEOUT_MILLIS;
 
 	/** {@code null} 键的占位符：{@link ConcurrentHashMap} 不接受 null 键。 */
 	private static final Object NULL_KEY = new Object();
@@ -34,28 +30,20 @@ public class LocalLockProvider implements LockProvider {
 
 	private final long holdWarnMillis;
 
-	public LocalLockProvider() {
-		this(LOCK_WAIT_TIMEOUT_MILLIS, HOLD_WARN_MILLIS);
-	}
-
-	LocalLockProvider(long lockWaitTimeoutMillis) {
-		this(lockWaitTimeoutMillis, HOLD_WARN_MILLIS);
-	}
-
-	LocalLockProvider(long lockWaitTimeoutMillis, long holdWarnMillis) {
-		if (lockWaitTimeoutMillis <= 0L) {
-			throw new IllegalArgumentException("lockWaitTimeout must be positive");
-		}
-		if (holdWarnMillis <= 0L) {
-			throw new IllegalArgumentException("holdWarnMillis must be positive");
-		}
-		this.lockWaitTimeoutMillis = lockWaitTimeoutMillis;
-		this.holdWarnMillis = holdWarnMillis;
+	/**
+	 * 使用指定等待上限创建本地锁；持锁告警阈值与等待上限相同。
+	 * <p>例：{@code new LocalLockProvider(Duration.ofSeconds(21))}。
+	 * @param lockWaitTimeout 获取锁的最长等待时间，必须为正
+	 */
+	public LocalLockProvider(Duration lockWaitTimeout) {
+		long waitMillis = positiveMillis(lockWaitTimeout);
+		this.lockWaitTimeoutMillis = waitMillis;
+		this.holdWarnMillis = waitMillis;
 	}
 
 	/**
 	 * {@inheritDoc}
-	 * <p>等待上限固定为 10 秒，超时后不再阻塞业务线程；持锁超过上限记一条 WARN。
+	 * <p>等待上限由构造器决定，超时后不再阻塞业务线程；持锁超过上限记一条 WARN。
 	 * @throws FeignAuthTokenException 等待超时、等待中断，或回调抛出未分类的异常
 	 */
 	@Override
@@ -123,6 +111,17 @@ public class LocalLockProvider implements LockProvider {
 					+ " limit={}ms; callers waiting on the same key will time out", key, elapsedMillis,
 					this.holdWarnMillis);
 		}
+	}
+
+	private static long positiveMillis(Duration lockWaitTimeout) {
+		if (lockWaitTimeout == null) {
+			throw new IllegalArgumentException("lockWaitTimeout must not be null");
+		}
+		long millis = lockWaitTimeout.toMillis();
+		if (millis <= 0L) {
+			throw new IllegalArgumentException("lockWaitTimeout must be positive");
+		}
+		return millis;
 	}
 
 	/** 当前仍在使用的锁条目数。包内可见，供单元测试校验条目回收。 */
