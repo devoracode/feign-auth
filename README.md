@@ -2077,6 +2077,8 @@ feign-auth.services.x.base-url → FEIGNAUTH_SERVICES_X_BASEURL（新）
 | `feign-auth.http.socket-timeout` | `10s` |
 | `feign-auth.http.max-total` | `200` |
 | `feign-auth.http.default-max-per-route` | `50` |
+| `feign-auth.services` | 空 Map |
+| `feign-auth.services.<name>.base-url` | 无默认，服务必填 |
 | `feign-auth.services.<name>.retry.strategy` | `DEFAULT` |
 | `feign-auth.services.<name>.retry.max-attempts` | `2` |
 | `feign-auth.services.<name>.retry.initial-backoff` | `100ms` |
@@ -2086,17 +2088,29 @@ feign-auth.services.x.base-url → FEIGNAUTH_SERVICES_X_BASEURL（新）
 | `feign-auth.services.<name>.retry.always-retry-methods` | `GET`, `HEAD`, `OPTIONS` |
 | `feign-auth.services.<name>.retry.path-prefixes` | 空 |
 | `auth.type` | 无默认，**必须写** |
+| `auth.token-url` | 无默认，OAuth2 必填 |
 | `auth.method` | `post` |
 | `auth.client-authentication` | `auto` |
 | `auth.token-header` | `x-token` |
 | `auth.header-name` | `Authorization` |
 | `auth.token-prefix` | 空 |
+| `auth.value` | 无默认，API Key 必填 |
 | `auth.expire-ahead-seconds` | `60` |
+| `auth.token-field` | 无默认 |
+| `auth.token-expires-in-seconds` | 无默认 |
 | `auth.expired-token-statuses` | `[401, 421, 423]` |
+| `auth.response-status-field` | 无默认 |
+| `auth.path-prefixes` | 空 |
+| `auth.clients` | 空 |
 | `auth.request-fields.client-id` | `client_id` |
 | `auth.request-fields.client-secret` | `client_secret` |
 | `auth.request-fields.grant-type` | `grant_type` |
+| `auth.request-headers` | 空 Map |
+| `auth.token-request-headers` | 空 Map |
+| `clients[].id` | 无默认，OAuth2 取号必填 |
+| `clients[].secret` | 无默认，OAuth2 取号必填 |
 | `clients[].grant-type` | `client_credentials` |
+| `clients[].path-prefixes` | 空 |
 
 **代码常量**（改动需同步本文）
 
