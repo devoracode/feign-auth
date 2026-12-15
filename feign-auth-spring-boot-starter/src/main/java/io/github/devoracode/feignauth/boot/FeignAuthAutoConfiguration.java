@@ -29,6 +29,7 @@ import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -48,37 +49,37 @@ import java.util.List;
 public class FeignAuthAutoConfiguration {
 
 	/**
-	 * 在没有自定义匹配器时注册基于配置的服务匹配器。
-	 * <p>例：在 Spring 上下文中通过 {@code context.getBean(ServiceMatcher.class)} 获取。
+	 * 注册 Starter 固定的服务匹配器。
+	 * <p>例：在 Spring 上下文中通过 {@code context.getBean("feignAuthServiceMatcher", ServiceMatcher.class)} 获取。
 	 * @param properties 已绑定的鉴权配置
 	 * @return 服务匹配器
 	 */
 	@Bean
-	@ConditionalOnMissingBean
-	public ServiceMatcher serviceMatcher(FeignAuthProperties properties) {
+	@Primary
+	public ServiceMatcher feignAuthServiceMatcher(FeignAuthProperties properties) {
 		return new ServiceMatcher(properties);
 	}
 
 	/**
-	 * 在没有自定义匹配器时注册 OAuth2 客户端路由策略。
-	 * <p>例：{@code context.getBean(OAuth2ClientMatcher.class)}。
+	 * 注册 Starter 固定的 OAuth2 客户端路由策略。
+	 * <p>例：{@code context.getBean("feignAuthOAuth2ClientMatcher", OAuth2ClientMatcher.class)}。
 	 * @return OAuth2 客户端匹配器
 	 */
 	@Bean
-	@ConditionalOnMissingBean
-	public OAuth2ClientMatcher oAuth2ClientMatcher() {
+	@Primary
+	public OAuth2ClientMatcher feignAuthOAuth2ClientMatcher() {
 		return new OAuth2ClientMatcher();
 	}
 
 	/**
-	 * 使用容器中的可选定制器组装业务与取号请求的头管理器。
-	 * <p>例：{@code context.getBean(HeaderManager.class)}。
+	 * 使用容器中的可选定制器组装业务与取号请求的头管理器；该 Bean 本身由 Starter 固定注册。
+	 * <p>例：{@code context.getBean("feignAuthHeaderManager", HeaderManager.class)}。
 	 * @param customizersProvider 定制器列表的提供者
 	 * @return 头管理器
 	 */
 	@Bean
-	@ConditionalOnMissingBean
-	public HeaderManager headerManager(ObjectProvider<List<HeaderCustomizer>> customizersProvider) {
+	@Primary
+	public HeaderManager feignAuthHeaderManager(ObjectProvider<List<HeaderCustomizer>> customizersProvider) {
 		List<HeaderCustomizer> customizers = customizersProvider.getIfAvailable(Collections::emptyList);
 		return new HeaderManager(customizers);
 	}
@@ -107,14 +108,6 @@ public class FeignAuthAutoConfiguration {
 		havingValue = "local", matchIfMissing = true)
 	public LockProvider lockProvider() {
 		return new LocalLockProvider();
-	}
-
-	/** 生成 Redis 装配不完整时带有排查方向的启动错误。 */
-	private static String redisCacheNotAvailable() {
-		return "FeignAuth: feign-auth.cache.provider=redis but no RedisConnectionFactory is available in the"
-			+ " context; add spring-boot-starter-data-redis and configure spring.data.redis.*"
-			+ " (spring.redis.* on Spring Boot 2.x), or set feign-auth.cache.provider=local"
-			+ " for the in-memory cache";
 	}
 
 	// 两个 Redis Bean 必须待在 @ConditionalOnClass 守卫的嵌套类里，不能挂在外层类上：
@@ -167,14 +160,13 @@ public class FeignAuthAutoConfiguration {
 	}
 
 	@Configuration(proxyBeanMethods = false)
-	@ConditionalOnMissingBean(TokenFetcher.class)
 	static class TokenFetcherConfiguration {
 
-		/** 组装由容器管理、在关闭上下文时释放连接池的取号客户端。 */
+		/** 组装由容器管理、在关闭上下文时释放连接池的内置取号客户端，不支持应用侧替换。 */
 		@Bean
-		@ConditionalOnMissingBean
-		OAuth2TokenRequestClient oAuth2TokenRequestClient(HeaderManager headerManager,
-														  FeignAuthProperties properties) {
+		@Primary
+		OAuth2TokenRequestClient feignAuthTokenRequestClient(HeaderManager headerManager,
+															 FeignAuthProperties properties) {
 			// 注册为容器 Bean：close() 会被推断为 destroyMethod，上下文关闭时释放连接池
 			// 令牌响应的解析与取号请求体的序列化都用 starter 自带的固定映射器（support/JsonUtils），
 			// 不使用业务系统的 ObjectMapper
@@ -187,20 +179,22 @@ public class FeignAuthAutoConfiguration {
 		// @ConditionalOnBean 都不成立，按类型注入只会得到「TokenFetcher 参数注入不上」这种与根因无关的
 		// NoSuchBeanDefinitionException；这里补一条点名根因的快速失败。
 		//
-		// 这条判断必须放在本配置类内（而不是外层类的 @Bean 哨兵）：@Bean 方法的条件在注册期按顺序求值，
-		// 而嵌套配置类的 Bean 定义先于外层类注册（Spring 先递归处理成员类），外层哨兵因此无法区分
-		// 「使用方自备 TokenFetcher」与「本 starter 自己注册的 TokenFetcher」。本配置类带
-		// @ConditionalOnMissingBean(TokenFetcher.class)，使用方自备 TokenFetcher 时整体让位，
-		// 天然不会再触发这条快速失败。
+		// 五个固定内部 Bean 使用 feignAuth 前缀的专用名称并标记 @Primary，避免应用中的常见同名 Bean
+		// 让自动配置方法被跳过，并保证主容器内部注入优先使用 Starter 实现。
 		@Bean
-		TokenFetcher tokenFetcher(FeignAuthProperties properties, OAuth2ClientMatcher clientMatcher,
-								  HeaderManager headerManager, ObjectProvider<TokenStore> tokenStoreProvider,
-								  ObjectProvider<LockProvider> lockProviderProvider,
-								  OAuth2TokenRequestClient tokenRequestClient) {
+		@Primary
+		TokenFetcher feignAuthTokenFetcher(FeignAuthProperties properties, OAuth2ClientMatcher clientMatcher,
+										  HeaderManager headerManager, ObjectProvider<TokenStore> tokenStoreProvider,
+										  ObjectProvider<LockProvider> lockProviderProvider,
+										  OAuth2TokenRequestClient tokenRequestClient) {
 			TokenStore tokenStore = tokenStoreProvider.getIfAvailable();
 			LockProvider lockProvider = lockProviderProvider.getIfAvailable();
 			if (tokenStore == null || lockProvider == null) {
-				throw new FeignAuthConfigurationException(redisCacheNotAvailable());
+				throw new FeignAuthConfigurationException(
+					"FeignAuth: feign-auth.cache.provider=redis but no RedisConnectionFactory is available in the"
+						+ " context; add spring-boot-starter-data-redis and configure spring.data.redis.*"
+						+ " (spring.redis.* on Spring Boot 2.x), or set feign-auth.cache.provider=local"
+						+ " for the in-memory cache");
 			}
 			return new TokenFetcher(properties, clientMatcher, tokenRequestClient, tokenStore, lockProvider);
 		}

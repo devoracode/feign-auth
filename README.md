@@ -238,15 +238,17 @@ mvn dependency:tree -Dincludes=io.github.devoracode
 | Bean | 类型 | 作用 |
 |---|---|---|
 | `feignAuthAutoConfiguration` | 配置类 | 自动配置入口 |
-| `serviceMatcher` | `ServiceMatcher` | 按 base-url + 路径匹配服务 |
-| `oAuth2ClientMatcher` | `OAuth2ClientMatcher` | 服务内选 OAuth2 Client |
-| `headerManager` | `HeaderManager` | Header 注入管线 |
+| `feignAuthServiceMatcher` | `ServiceMatcher` | 按 base-url + 路径匹配服务（固定内部 Bean） |
+| `feignAuthOAuth2ClientMatcher` | `OAuth2ClientMatcher` | 服务内选 OAuth2 Client（固定内部 Bean） |
+| `feignAuthHeaderManager` | `HeaderManager` | Header 注入管线（固定内部 Bean） |
 | `tokenStore` | `LocalTokenStore` | 令牌缓存 |
 | `lockProvider` | `LocalLockProvider` | 单实例并发控制 |
-| `oAuth2TokenRequestClient` | `OAuth2TokenRequestClient` | 真正发取号请求的 HTTP 客户端 |
-| `tokenFetcher` | `TokenFetcher` | 取号、缓存、驱逐 |
+| `feignAuthTokenRequestClient` | `OAuth2TokenRequestClient` | 真正发取号请求的 HTTP 客户端（固定内部 Bean） |
+| `feignAuthTokenFetcher` | `TokenFetcher` | 取号、缓存、驱逐（固定内部 Bean） |
 
 > `FeignClientConfig` 本身是逐个 `@FeignClient` 子上下文里的配置类，**不在主容器中**。它注册的 `RequestInterceptor` / `ErrorDecoder` / `Retryer` 只作用于挂了它的客户端。`ErrorDecoder` 仍可通过当前客户端子上下文中的同类型 Bean 接管；`Retryer` 固定注册并标记为 `@Primary`，重放差异统一由 `feign-auth.services.<name>.retry` 表达，自定义 `Retryer` 不受支持。
+
+> `ServiceMatcher`、`OAuth2ClientMatcher`、`HeaderManager`、`OAuth2TokenRequestClient`、`TokenFetcher` 由 Starter 固定注册，不提供替换扩展点。五个内置 Bean 使用 `feignAuth` 前缀的专用名称并标记 `@Primary`，主容器内部注入优先使用内置实现；应用或 Feign 客户端子上下文声明同类型 Bean 不受支持。
 
 ### 3.5 完整示例工程
 
@@ -1219,7 +1221,7 @@ feign-auth:
 - Redis 缓存值读取或解析失败时，Starter 的告警只记录缓存键、异常类型和处理方式。
 - 模板层读取失败时拿不到原始值做比对，只记 WARN 并返回未命中，不删除该键（避免退化成无条件 `DEL`）
 - 排障时可直接 `GET feign-auth:token:{serviceName}:{clientId}` 查看内容。注意该 JSON 内含**令牌明文**，Redis 实例需按敏感数据要求做访问控制与持久化策略
-- 若使用方同时自备 `TokenStore` 与 `LockProvider`，Redis 连接是否存在都不受影响；只自备其一时，另一侧仍按上述规则快速失败。使用方自备 `TokenFetcher` 时本节的两条校验都不参与——此时 `feign-auth` 的缓存装配整体让位，容器里没有任何组件消费 `TokenStore` / `LockProvider`
+- 若使用方同时自备 `TokenStore` 与 `LockProvider`，Redis 连接是否存在都不受影响；只自备其一时，另一侧仍按上述规则快速失败。`TokenFetcher` 属于固定内部装配，自定义同类型 Bean 不会跳过这些校验。
 
 ### 9.3 锁机制
 
@@ -1806,62 +1808,27 @@ public class RedissonAuthStoreConfiguration {
 
 示例中的 `RLock` 和 `RMapCache` 内部会执行 Lua，适用于允许脚本的 Redis。`feign-auth.cache.redis.mode` 只选择 Starter 内置实现，业务 Bean 按自身的 Redis 客户端配置运行。
 
-**完全接管取号**：
-
-```java
-@Bean
-public TokenFetcher tokenFetcher(FeignAuthProperties properties,
-                                 OAuth2ClientMatcher clientMatcher,
-                                 TokenStore tokenStore,
-                                 LockProvider lockProvider) {
-    return new MyTokenFetcher(properties, clientMatcher, new MyTokenClient(), tokenStore, lockProvider);
-}
-```
-
 **自定义重试次数**：在 `feign-auth.services.<name>.retry` 下配置 `strategy`、`max-attempts`、退避和可重放方法，见 [9.7](#97-重试与请求重放)。
 
 ---
 
 ## 12. 扩展点
 
-主容器中的默认装配大多带 `@ConditionalOnMissingBean`。`HeaderCustomizer` 采用追加语义；Feign 客户端子上下文中的 `Retryer` 由 Starter 固定提供，不支持用自定义 Bean 接管。
+主容器中的 `TokenStore`、`LockProvider` 带 `@ConditionalOnMissingBean`，`HeaderCustomizer` 采用追加语义。`ServiceMatcher`、`OAuth2ClientMatcher`、`HeaderManager`、`OAuth2TokenRequestClient`、`TokenFetcher` 属于 Starter 的固定内部装配，不提供替换扩展点；Feign 客户端子上下文中的 `Retryer` 也由 Starter 固定提供。
 
 | 扩展点 | 类型 | 替换后 |
 |---|---|---|
 | `HeaderCustomizer` | 接口 | 追加到内置管线，不替换（多个定制器按 `@Order` 依次执行） |
 | `TokenStore` | 接口 | 本地/Redis 实现让位 |
 | `LockProvider` | 接口 | 本地/Redis 实现让位 |
-| `TokenFetcher` | 类 | 整个取号装配让位：不再注册内置取号客户端，也不触发 Redis 连接校验 |
-| `OAuth2TokenRequestClient` | 类 | 内置 Apache HttpClient 让位 |
-| `ServiceMatcher` / `OAuth2ClientMatcher` / `HeaderManager` | 类 | 可替换，用于自定义匹配策略或完全接管 Header 管线 |
 | `ErrorDecoder` | 接口 | 可在当前 Feign 客户端子上下文中声明同类型 Bean 接管 |
 | `Retryer` | 接口 | 不支持替换。Starter 注册 `@Primary` 的 `SafeMethodRetryer`，重放差异统一使用 `services.<name>.retry` |
 
 自定义 `ErrorDecoder` 接管后，Starter 的令牌过期识别、驱逐和重放信号都不再执行，需要由自定义实现自行处理。
 
-**自定义鉴权路由**：内置 `ServiceMatcher` 将服务内路径传给 `TokenFetcher` 和 `OAuth2ClientMatcher`。自定义 `ServiceMatcher` 可在构造 `ResolvedService` 时传入第三个参数指定该路径；沿用两参数构造方法时仍使用完整请求路径。
+**固定内部 Bean**：不要声明自定义的 `ServiceMatcher`、`OAuth2ClientMatcher`、`HeaderManager`、`OAuth2TokenRequestClient` 或 `TokenFetcher`。服务与 Client 路由由现有配置决定，Header 扩展通过 `HeaderCustomizer` 完成，取号 HTTP 行为通过 `feign-auth.http.*` 配置。内置 Bean 使用 `feignAuth` 前缀的专用名称并标记 `@Primary`，主容器内部注入优先使用内置实现；应用或 Feign 客户端子上下文声明同类型 Bean 不受支持，自定义 `TokenFetcher` 也不会跳过内置的 Redis 连接校验。
 
 `TokenStore` 与 `LockProvider` 可以分别替换。装配规则、Redisson 示例及自定义实现如何保留原子写回和共享驱逐冷却，见 [11.4.1](#1141-自定义锁与-token-缓存)。
-
-**替换取号 HTTP 客户端**（该类不是接口，需要继承并覆写 `requestToken`）：
-
-```java
-@Bean
-public OAuth2TokenRequestClient myClient(HeaderManager headerManager, FeignAuthProperties properties) {
-    return new OAuth2TokenRequestClient(
-        new OAuth2TokenResponseParser(), headerManager, properties.getHttp()) {
-        @Override
-        public OAuth2AccessToken requestToken(String serviceName,
-                                              FeignAuthProperties.Service service,
-                                              FeignAuthProperties.Client client) {
-            // 走你自己的 HTTP 实现
-            return super.requestToken(serviceName, service, client);
-        }
-    };
-}
-```
-
-若你的实现持有资源，实现 `AutoCloseable` 以便容器关闭时释放。
 
 ---
 

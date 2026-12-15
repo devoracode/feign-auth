@@ -3,9 +3,10 @@ package io.github.devoracode.feignauth.boot;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.devoracode.feignauth.autoconfigure.FeignAuthProperties;
 import io.github.devoracode.feignauth.exception.FeignAuthConfigurationException;
+import io.github.devoracode.feignauth.feign.ServiceMatcher;
 import io.github.devoracode.feignauth.header.HeaderManager;
+import io.github.devoracode.feignauth.oauth2.OAuth2ClientMatcher;
 import io.github.devoracode.feignauth.oauth2.OAuth2TokenRequestClient;
-import io.github.devoracode.feignauth.oauth2.OAuth2TokenResponseParser;
 import io.github.devoracode.feignauth.oauth2.TokenFetcher;
 import io.github.devoracode.feignauth.oauth2.lock.LockProvider;
 import io.github.devoracode.feignauth.oauth2.lock.RedisLockProvider;
@@ -42,18 +43,51 @@ class FeignAuthAutoConfigurationTest {
 	}
 
 	@Test
-	void userDefinedTokenRequestClientReplacesDefault() throws Exception {
-		OAuth2TokenRequestClient custom = new OAuth2TokenRequestClient(
-				new OAuth2TokenResponseParser(), new HeaderManager(), new FeignAuthProperties.Http());
-		try {
-			this.runner.withBean(OAuth2TokenRequestClient.class, () -> custom).run(context -> {
-				assertThat(context).hasSingleBean(OAuth2TokenRequestClient.class);
-				assertThat(context.getBean(OAuth2TokenRequestClient.class)).isSameAs(custom);
-			});
-		}
-		finally {
-			custom.close();
-		}
+	void fixedInternalBeansUseDedicatedNames() {
+		this.runner.run(context -> {
+			assertThat(context).hasNotFailed();
+			assertThat(context.getBeanNamesForType(ServiceMatcher.class)).containsExactly("feignAuthServiceMatcher");
+			assertThat(context.getBeanNamesForType(OAuth2ClientMatcher.class))
+					.containsExactly("feignAuthOAuth2ClientMatcher");
+			assertThat(context.getBeanNamesForType(HeaderManager.class)).containsExactly("feignAuthHeaderManager");
+			assertThat(context.getBeanNamesForType(OAuth2TokenRequestClient.class))
+					.containsExactly("feignAuthTokenRequestClient");
+			assertThat(context.getBeanNamesForType(TokenFetcher.class)).containsExactly("feignAuthTokenFetcher");
+		});
+	}
+
+	@Test
+	void differentNamedTokenRequestClientDoesNotReplaceFixedBean() {
+		OAuth2TokenRequestClient custom = mock(OAuth2TokenRequestClient.class);
+		this.runner.withBean(OAuth2TokenRequestClient.class, () -> custom).run(context -> {
+			assertThat(context).hasNotFailed();
+			assertThat(context.getBeansOfType(OAuth2TokenRequestClient.class)).hasSize(2);
+			assertThat(context.getBean(OAuth2TokenRequestClient.class))
+					.isSameAs(context.getBean("feignAuthTokenRequestClient"))
+					.isNotSameAs(custom);
+		});
+	}
+
+	@Test
+	void differentNamedMatchersAndHeaderManagerDoNotReplaceFixedBeans() {
+		ServiceMatcher customServiceMatcher = mock(ServiceMatcher.class);
+		OAuth2ClientMatcher customClientMatcher = mock(OAuth2ClientMatcher.class);
+		HeaderManager customHeaderManager = mock(HeaderManager.class);
+		this.runner.withBean(ServiceMatcher.class, () -> customServiceMatcher)
+				.withBean(OAuth2ClientMatcher.class, () -> customClientMatcher)
+				.withBean(HeaderManager.class, () -> customHeaderManager)
+				.run(context -> {
+					assertThat(context).hasNotFailed();
+					assertThat(context.getBean(ServiceMatcher.class))
+							.isSameAs(context.getBean("feignAuthServiceMatcher"))
+							.isNotSameAs(customServiceMatcher);
+					assertThat(context.getBean(OAuth2ClientMatcher.class))
+							.isSameAs(context.getBean("feignAuthOAuth2ClientMatcher"))
+							.isNotSameAs(customClientMatcher);
+					assertThat(context.getBean(HeaderManager.class))
+							.isSameAs(context.getBean("feignAuthHeaderManager"))
+							.isNotSameAs(customHeaderManager);
+				});
 	}
 
 	@Test
@@ -187,12 +221,28 @@ class FeignAuthAutoConfigurationTest {
 	}
 
 	@Test
-	void userDefinedTokenFetcherIsNotBlockedByMissingRedisConnection() {
-		// 使用方自备 TokenFetcher 时 starter 的 TokenFetcherConfiguration 整体让位，容器里没有任何组件
-		// 消费 TokenStore / LockProvider，此时不该因为 provider=redis 且没有 Redis 连接而启动失败
+	void userDefinedTokenFetcherDoesNotSuppressRedisValidation() {
 		this.runner.withPropertyValues("feign-auth.cache.provider=redis")
 				.withBean(TokenFetcher.class, () -> mock(TokenFetcher.class))
-				.run(context -> assertThat(context).hasNotFailed());
+				.run(context -> {
+					assertThat(context).hasFailed();
+					assertThat(context.getStartupFailure())
+							.hasStackTraceContaining("feign-auth.cache.provider=redis")
+							.hasStackTraceContaining("RedisConnectionFactory")
+							.hasStackTraceContaining(FeignAuthConfigurationException.class.getName());
+				});
+	}
+
+	@Test
+	void differentNamedTokenFetcherDoesNotReplaceFixedBean() {
+		TokenFetcher custom = mock(TokenFetcher.class);
+		this.runner.withBean(TokenFetcher.class, () -> custom).run(context -> {
+			assertThat(context).hasNotFailed();
+			assertThat(context.getBeansOfType(TokenFetcher.class)).hasSize(2);
+			assertThat(context.getBean(TokenFetcher.class))
+					.isSameAs(context.getBean("feignAuthTokenFetcher"))
+					.isNotSameAs(custom);
+		});
 	}
 
 	private static FeignAuthProperties.Service oauth2Service() {
