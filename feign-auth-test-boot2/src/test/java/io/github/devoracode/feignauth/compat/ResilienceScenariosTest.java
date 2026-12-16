@@ -1,5 +1,6 @@
 package io.github.devoracode.feignauth.compat;
 
+import feign.FeignException;
 import feign.RetryableException;
 import feign.Retryer;
 import io.github.devoracode.feignauth.compat.client.BizClient;
@@ -92,18 +93,24 @@ class ResilienceScenariosTest extends AbstractCompatTest {
 	}
 
 	@Test
-	void remoteFailuresSurfaceAsFeignAuthTokenExceptionWithRealStatus() {
+	void remoteFailuresUseFeignDefaultDecoderWithRealStatus() {
 		assertThat(this.orderClient.items()).isEqualTo("ok");
 
 		assertThatThrownBy(this.orderClient::notFound)
-				.isInstanceOf(FeignAuthTokenException.class)
-				.hasMessageContaining("service 'order' returned 404")
-				.satisfies(ex -> assertThat(((FeignAuthTokenException) ex).status()).isEqualTo(404));
+				.isInstanceOf(FeignException.class)
+				.isNotInstanceOf(FeignAuthTokenException.class)
+				.satisfies(ex -> {
+					assertThat(((FeignException) ex).status()).isEqualTo(404);
+					assertThat(((FeignException) ex).contentUTF8()).isEqualTo("missing");
+				});
 
 		assertThatThrownBy(this.orderClient::serverError)
-				.isInstanceOf(FeignAuthTokenException.class)
-				.hasMessageContaining("service 'order' returned 500")
-				.satisfies(ex -> assertThat(((FeignAuthTokenException) ex).status()).isEqualTo(500));
+				.isInstanceOf(FeignException.class)
+				.isNotInstanceOf(FeignAuthTokenException.class)
+				.satisfies(ex -> {
+					assertThat(((FeignException) ex).status()).isEqualTo(500);
+					assertThat(((FeignException) ex).contentUTF8()).isEqualTo("boom");
+				});
 	}
 
 	@Test

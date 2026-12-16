@@ -118,7 +118,7 @@ Feign 业务请求
    │     3. 命中 → 驱逐缓存：
    │          驱逐成功 → 抛 RetryableException → 由 Feign Retryer 决定是否重放
    │          冷却期内/缓存已空 → 抛不可重试的 FeignAuthTokenException
-   │     4. 未命中 → 抛 FeignAuthTokenException（继承 FeignException，带真实状态码与请求信息）
+   │     4. 未命中 → 交给 Feign 默认 ErrorDecoder（保留 Feign 原生异常类型、状态码与正文）
    │
    └─▶ 远端响应（2xx）→ 正常返回
 ```
@@ -261,7 +261,7 @@ mvn dependency:tree -Dincludes=io.github.devoracode
 - **Header**：静态 `request-headers`、业务请求 `HeaderCustomizer`（签名）、取号请求 `HeaderCustomizer`
 - **令牌生命周期**：缓存复用、过期驱逐 + GET 重放、写请求默认不重放、响应体业务状态码识别过期、30 秒驱逐冷却
 - **重试策略**：服务级 `DEFAULT` / `NEVER_RETRY`、失败类型与方法过滤、POST 查询路径白名单，以及应用上下文自定义 `Retryer` 不覆盖内置策略
-- **其他**：并发下只取一次号、404/500 映射为 `FeignAuthTokenException`、未匹配快速失败与 `fail-on-no-match=false` 放行、data-redis 缺省时仍用本地缓存
+- **其他**：并发下只取一次号、404/500 交给 Feign 默认 `ErrorDecoder`（不再包装）、未匹配快速失败与 `fail-on-no-match=false` 放行、data-redis 缺省时仍用本地缓存
 - **Redis**（需真实 Redis，由 `-Dfeign-auth.test.redis-port` 开关）：共享令牌与锁释放
 
 运行方式（工程根目录）：
@@ -1290,10 +1290,11 @@ auth:
 - `response-status-field` 支持 `data.code` 这样的点分路径；只支持对象字段，不支持数组下标。
 - 值必须是可无损转换为 `int` 的 JSON 整数或整数字符串，才能与 `expired-token-statuses` 比较。小数、超出 `int` 范围和普通文本都不会作为有效状态码。
 - 它只在**非 2xx** 响应上生效——`ErrorDecoder` 本来就不会处理 2xx。因此「返回 HTTP 200、却在响应体里报 token 过期」的接口无法通过它识别。
-- Starter 的 `ErrorDecoder` 最多保留错误响应正文的前 **64 KiB**，按实际读取的字节计，不依赖 `Content-Length`。正文超限或读取失败时，已读前缀只用于异常诊断，不据此驱逐令牌；HTTP 状态码命中仍按原规则处理。
+- Starter 的 `ErrorDecoder` 最多保留错误响应正文的前 **64 KiB**，按实际读取的字节计，不依赖 `Content-Length`。未命中令牌过期判定的响应会把这一大小受限的正文交给 Feign 默认解码器；正文超限或读取失败时，已读前缀只用于异常诊断，不据此驱逐令牌；HTTP 状态码命中仍按原规则处理。
+- 未命中过期判定的响应不再包装为 `FeignAuthTokenException`，而是交给 Feign 默认 `ErrorDecoder`（普通 4xx/5xx 得到 `FeignException` 及其内置子类）。
 - `expired-token-statuses` 一旦配置就**完全替换**默认值，不会与 `[401, 421, 423]` 合并。留空（`[]`）时默认仍然生效。
 - 因为该列表同时用于匹配 HTTP 码与业务码，配置了 `response-status-field` 时允许填写业务状态码（如 `10001`、`-1`）；未配置时启动校验要求取值落在 100–599 之间，以拦截 `4010` 这类笔误。
-- 命中**业务状态码**时，异常本体的 `e.status()` 仍是 **HTTP 状态码**；业务状态码只出现在消息里（`returned 10001, ...`）。业务码不是 HTTP 码，写进 `e.status()` 会让使用方按状态码分支的逻辑走错分支，也与 `e.getCause().status()` 对不上。
+- 命中**业务状态码**并进入令牌过期处理时，异常本体的 `e.status()` 仍是 **HTTP 状态码**；业务状态码只出现在消息里（`returned 10001, ...`）。业务码不是 HTTP 码，写进 `e.status()` 会让使用方按状态码分支的逻辑走错分支，也与 `e.getCause().status()` 对不上。
 
 此上限只约束 Starter 的错误解码器。如果底层客户端或 Feign 的 `HEADERS` / `FULL` 日志先缓冲整段正文，解码器无法限制这部分内存开销；生产环境建议使用 `BASIC` 或 `NONE` 日志级别。
 
@@ -1873,11 +1874,13 @@ GET feign-auth:token:<服务名>:<clientId>
 
 Feign 调用在请求预处理、取号或响应处理阶段失败时，已经归类的 `FeignAuthConfigurationException` 和 `FeignAuthTokenException` 原样抛出。前者应修正配置；后者可根据具体原因决定是否降级。未归类的底层异常只包装一次，`cause` 直接指向原异常。
 
+远端返回的普通 4xx/5xx（未命中令牌过期判定）不会包装为 `FeignAuthTokenException`，而是交给 Feign 默认 `ErrorDecoder`，异常类型、状态码、请求与正文均由 Feign 原生异常携带。
+
 **`FeignAuthTokenException` 是 `feign.FeignException` 的子类**，因此使用方既有的 `catch (FeignException e)`、`@ExceptionHandler(FeignException.class)` 与按 `e.status()` 分支的逻辑都能直接接住：
 
 | 场景 | `e.status()` | `e.request()` | `e.contentUTF8()` |
 |---|---|---|---|
-| 远端返回 4xx/5xx | 远端的真实状态码 | 有 | 有（最多 64 KiB 的正文前缀） |
+| 远端返回 4xx/5xx，且判定为令牌过期但未触发重放（冷却期、缓存为空或请求令牌不可用） | 远端的真实状态码 | 有 | 有（最多 64 KiB 的正文前缀） |
 | 令牌端点返回非 2xx | 令牌端点的状态码 | 无 | 无 |
 | 锁超时、缓存故障、序列化失败等本地失败 | `-1`（无 HTTP 响应） | 无 | 无 |
 
@@ -1893,7 +1896,7 @@ Feign 调用在请求预处理、取号或响应处理阶段失败时，已经�
 | `... (auth config is missing, expected auth.type 'oauth2' or 'api-key')` | 服务下缺 `auth` | 补 `auth` 块 |
 | `FeignAuth: service '<name>' has no auth config` | 同上（拦截器侧防御） | 同上 |
 | `FeignAuth: auth header '<name>' for service '<name>' was overwritten, removed or multiplied` | 静态 `request-headers` 或 `HeaderCustomizer` 使最终认证头不再等于本次注入的单一原值 | 删除同名静态项，确保定制器保留认证头的单一原值。抛 `FeignAuthConfigurationException`，请求未发出 |
-| `FeignAuth: service '<name>' returned <状态码>, <说明>` | 远端返回 4xx/5xx，**且不是**被判定为令牌过期 | 按状态码定位：401 凭证无权、403 被拒、404 路径不存在、429 限流、5xx 远端不可用。异常本身是 `FeignException` 的子类，`e.status()` / `e.request()` / `e.contentUTF8()` 可直接用（正文最多 64 KiB）；cause 仍是 Feign 按状态码构造的 `FeignException` |
+| `FeignAuth: service '<name>' returned <状态码>, <说明>` | 判定令牌过期后进入驱逐/重放分支（普通业务 4xx/5xx 不走此文案） | `<说明>` 会写明缓存已驱逐、已在别处刷新、冷却/缓存为空或请求令牌不可用：前两种抛可重放的 `RetryableException`，后两种抛不可重试的 `FeignAuthTokenException`；业务状态码只出现在消息里 |
 | `FeignAuth [oauth2] failed to obtain token for service='...', path=...` | 取号失败日志；也是拦截器包装未归类异常时的消息 | 先看异常类型与消息，有 `cause` 时查看原始异常 |
 | `token-url is required for OAuth2 service baseUrl=...` | 没配 `token-url` | 补配置 |
 | `OAuth2 client id and secret are required for service baseUrl=...` | `clients[].id` / `secret` 有空值 | 补全凭证 |

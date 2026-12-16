@@ -1,6 +1,7 @@
 package io.github.devoracode.feignauth.feign;
 
 import ch.qos.logback.classic.Level;
+import feign.FeignException;
 import feign.Request;
 import feign.RequestTemplate;
 import feign.Response;
@@ -97,7 +98,7 @@ class FeignAuthStatusHandlerTest {
 	}
 
 	@Test
-	void unparsableRequestUrlFallsBackToPlainErrorInsteadOfThrowing() {
+	void unparsableRequestUrlFallsBackToFeignDefaultErrorInsteadOfThrowing() {
 		FeignAuthProperties properties = new FeignAuthProperties();
 		properties.setServices(new LinkedHashMap<>());
 		properties.getServices().put("measure", oauth2Service("https://api.service-a.com",
@@ -111,8 +112,10 @@ class FeignAuthStatusHandlerTest {
 		Exception exception = decoder.decode("MeasureClient#getReading",
 				response(401, "https://api.service-a.com/api/measure/read/1 2"));
 
-		// 修复前这里抛的是 URI.create 的 IllegalArgumentException
-		assertThat(exception).isInstanceOf(FeignAuthTokenException.class);
+		// 修复前这里抛的是 URI.create 的 IllegalArgumentException；现在不做令牌判定，按普通 401 交给默认解码器
+		assertThat(exception).isInstanceOf(FeignException.class);
+		assertThat(exception).isNotInstanceOf(FeignAuthTokenException.class);
+		assertThat(((FeignException) exception).status()).isEqualTo(401);
 		assertThat(exception instanceof RetryableException).isFalse();
 	}
 

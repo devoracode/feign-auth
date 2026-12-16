@@ -21,8 +21,8 @@ import java.util.Date;
 import java.util.Map;
 
 /**
- * 处理 Feign 请求的 HTTP 错误响应，包括在 token 过期状态码下淘汰
- * OAuth2 令牌缓存，并为常见 HTTP 错误生成清晰的错误信息。
+ * 处理 Feign 请求的 HTTP 错误响应：在识别到 OAuth2 令牌过期时淘汰令牌缓存并触发重放，
+ * 其余响应交由 Feign 默认解码器处理，不改变业务错误的异常类型与文案。
  *
  * @author devoracode
  * @since 1.0.0
@@ -47,8 +47,7 @@ public final class FeignAuthStatusHandler implements ErrorDecoder {
 	 * 处理 HTTP 错误响应。
 	 * <p>检测到 OAuth2 令牌过期时，先淘汰缓存的令牌；成功后返回
 	 * {@link RetryableException}，由重试器决定是否重放请求。未淘汰到令牌时，返回
-	 * 不可重试的错误。对于其他 4xx/5xx 状态码，返回带有
-	 * 描述信息的 {@link FeignAuthTokenException}；其余响应交由 Feign 的默认解码器。
+	 * 不可重试的错误。其余响应全部交由 Feign 的默认解码器，不再改写业务错误的类型和文案。
 	 * <p>例：{@code handler.decode("OrderClient#list()", response)}。
 	 * @param methodKey Feign 方法键（用于构造 cause 异常）
 	 * @param response Feign 响应
@@ -81,12 +80,7 @@ public final class FeignAuthStatusHandler implements ErrorDecoder {
 		}
 
 		Response errorResponse = ResponseBodyReader.bounded(response, bodyPreview);
-		if (status < 400) {
-			return this.defaultErrorDecoder.decode(methodKey, errorResponse);
-		}
-
-		String serviceName = (resolved != null) ? resolved.getServiceName() : "unknown";
-		return remoteFailure(methodKey, errorResponse, serviceName, status);
+		return this.defaultErrorDecoder.decode(methodKey, errorResponse);
 	}
 
 	/** 确认原请求令牌后才驱逐，缓存已刷新时也允许重放。 */
@@ -177,12 +171,6 @@ public final class FeignAuthStatusHandler implements ErrorDecoder {
 				response.request());
 	}
 
-	/** 远程错误的对外说明：异常类型与文案都属于契约，新增状态码只需要往表里加一行。 */
-	private static FeignAuthTokenException remoteFailure(String methodKey, Response response, String serviceName,
-			int status) {
-		return remoteError(methodKey, response, failureMessage(serviceName, status, adviceFor(status)));
-	}
-
 	/**
 	 * 远端错误：cause 仍是 Feign 按状态码构造的 {@code FeignException}（保持 {@code getCause()} 的
 	 * 既有行为），异常本体再带上状态码、请求与响应正文——使用方的 {@code catch (FeignException)}、
@@ -218,23 +206,6 @@ public final class FeignAuthStatusHandler implements ErrorDecoder {
 	/** 组装包含逻辑服务名、状态和排查提示的异常消息。 */
 	private static String failureMessage(String serviceName, int status, String advice) {
 		return "FeignAuth: service '" + serviceName + "' returned " + status + ", " + advice;
-	}
-
-	/** 对常见的远端状态码给出排查提示，其他状态按是否为服务端错误归类。 */
-	private static String adviceFor(int status) {
-		switch (status) {
-		case 401:
-			return "current credentials are not allowed to access this endpoint";
-		case 403:
-			return "the remote service explicitly rejected this request";
-		case 404:
-			return "the target resource or path does not exist";
-		case 429:
-			return "the remote service rate limit has been exceeded";
-		default:
-			return status >= 500 ? "the remote service is temporarily unavailable"
-					: "request failed on the remote side";
-		}
 	}
 
 	/**
@@ -279,8 +250,8 @@ public final class FeignAuthStatusHandler implements ErrorDecoder {
 			PathUtils.RequestUrlParts urlParts = PathUtils.parseHttpUrl(request.url());
 			if (urlParts == null) {
 				// 最终 URL 无法解析（如路径里含未编码的空格/非 ASCII 字面量）时，不能把一次正常的 4xx
-				// 变成解析异常：返回 null 走「未匹配服务」分支，仍会抛出 FeignAuthTokenException，
-				// 只是不做令牌驱逐与重放
+				// 变成解析异常：返回 null 走「未匹配服务」分支，不做令牌驱逐与重放，
+				// 响应仍按普通错误交给 Feign 默认解码器
 				if (log.isWarnEnabled()) {
 					log.warn("FeignAuth: cannot parse request url '{}' for expired-token check", request.url());
 				}

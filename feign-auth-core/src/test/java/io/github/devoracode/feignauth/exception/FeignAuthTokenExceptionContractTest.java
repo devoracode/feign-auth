@@ -22,18 +22,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
- * 远端错误的异常契约：必须仍是 {@link FeignException}，且能取到状态码、请求与正文。
- *
- * <p>使用方普遍写 {@code catch (FeignException e)}、{@code @ExceptionHandler(FeignException.class)}
- * 并按 {@code e.status()} 分支处理；Starter 换成自有的异常类型会让这些代码全部失效。
+ * 错误类型契约：普通远端 4xx/5xx 保留 Feign 原生异常与状态码、请求、正文；
+ * Starter 自己的 {@link FeignAuthTokenException} 只用于取号失败与令牌过期后未触发重放的场景，
+ * 并仍继承 {@link FeignException}。
  */
 class FeignAuthTokenExceptionContractTest {
 
 	@Test
-	void remoteFailureIsCatchableAsFeignException() {
+	void remoteFailureIsNotWrappedByStarter() {
 		Exception exception = decodeRemoteFailure(404, "{\"msg\":\"not found\"}");
 
-		assertThat(exception).isInstanceOf(FeignAuthTokenException.class);
+		assertThat(exception).isInstanceOf(FeignException.class)
+				.isNotInstanceOf(FeignAuthTokenException.class);
 		// 使用方既有的 catch (FeignException) / @ExceptionHandler(FeignException.class) 仍然接得住
 		assertThat(exception).isInstanceOf(FeignException.class);
 	}
@@ -45,16 +45,13 @@ class FeignAuthTokenExceptionContractTest {
 		assertThat(exception.status()).isEqualTo(404);
 		assertThat(exception.request()).isNotNull();
 		assertThat(exception.contentUTF8()).contains("not found");
-		// cause 仍是 Feign 按状态码构造的异常，既有读 getCause() 的代码不受影响
-		assertThat(exception.getCause()).isInstanceOf(FeignException.class);
 	}
 
 	@Test
 	void remoteFailureExposesTheBodyThroughEveryFeignAccessor() {
 		FeignException exception = (FeignException) decodeRemoteFailure(404, "{\"msg\":\"not found\"}");
 
-		// 正文由 starter 自己保存（Feign 两版的带正文构造器签名不同，只能用不带正文的那个），
-		// 三个读取口必须给出一致的正文：父类的实现直接读它自己的私有字段，不会转调子类
+		// Feign 默认解码器构造的异常，三个读取口必须给出一致的正文
 		assertThat(exception.content()).isNotNull();
 		assertThat(new String(exception.content(), StandardCharsets.UTF_8)).contains("not found");
 		assertThat(exception.responseBody()).isPresent();

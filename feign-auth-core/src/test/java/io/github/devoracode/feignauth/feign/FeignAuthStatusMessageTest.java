@@ -36,9 +36,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 表征测试：固定 {@link FeignAuthStatusHandler} 在各种 HTTP 状态码下产出的异常类型与错误文案。
- * <p>异常文案与错误码属于对外契约，状态码分支改写为表驱动前后必须逐字节一致，
- * 因此先在原实现上跑绿再重构。
+ * 表征测试：固定 {@link FeignAuthStatusHandler} 在令牌过期路径上的驱逐、重放与错误文案，
+ * 以及非过期响应透传给 Feign 默认解码器后保留的异常类型、状态码与正文。
  */
 class FeignAuthStatusMessageTest {
 
@@ -49,57 +48,46 @@ class FeignAuthStatusMessageTest {
 	private static final String EXPIRED_BODY = "{\"code\":421}";
 
 	@Test
-	void everyDocumentedStatusCodeHasItsOwnAdviceForMatchedService() {
-		Map<Integer, String> adviceByStatus = new LinkedHashMap<Integer, String>();
-		adviceByStatus.put(401, "current credentials are not allowed to access this endpoint");
-		adviceByStatus.put(403, "the remote service explicitly rejected this request");
-		adviceByStatus.put(404, "the target resource or path does not exist");
-		adviceByStatus.put(429, "the remote service rate limit has been exceeded");
-		adviceByStatus.put(500, "the remote service is temporarily unavailable");
-		adviceByStatus.put(502, "the remote service is temporarily unavailable");
-		adviceByStatus.put(503, "the remote service is temporarily unavailable");
-		adviceByStatus.put(599, "the remote service is temporarily unavailable");
-
-		for (Map.Entry<Integer, String> entry : adviceByStatus.entrySet()) {
-			int status = entry.getKey();
-			assertThat(messageOf(handlerWith("orders", apiKeyService("orders", BASE_URL, "/api/orders"))
-					.decode("OrderClient#get", response(status, BASE_URL + "/api/orders/1"))))
-							.as("status " + status)
-							.isEqualTo("FeignAuth: service 'orders' returned " + status + ", " + entry.getValue());
-		}
-	}
-
-	@Test
-	void otherClientErrorsFallBackToGenericRemoteSideAdvice() {
+	void nonExpiredStatusesUseFeignDefaultDecoderForApiKeyService() {
 		FeignAuthStatusHandler handler = handlerWith("orders", apiKeyService("orders", BASE_URL, "/api/orders"));
 
-		// 400..499 中未被单独说明的状态码（含 499 这个 5xx 边界前一位）都走通用文案
-		for (int status : new int[] { 400, 402, 418, 422, 451, 499 }) {
-			assertThat(messageOf(handler.decode("OrderClient#get", response(status, BASE_URL + "/api/orders/1"))))
-					.as("status " + status)
-					.isEqualTo("FeignAuth: service 'orders' returned " + status
-							+ ", request failed on the remote side");
+		for (int status : new int[] { 400, 401, 403, 404, 429, 500, 502, 503, 599 }) {
+			Exception exception = handler.decode("OrderClient#get",
+					response(status, BASE_URL + "/api/orders/1"));
+
+			feignException(exception, status);
 		}
 	}
 
 	@Test
-	void adviceUsesFeignAuthTokenExceptionWithOriginalFeignCause() {
+	void otherClientErrorsUseFeignDefaultDecoder() {
+		FeignAuthStatusHandler handler = handlerWith("orders", apiKeyService("orders", BASE_URL, "/api/orders"));
+
+		for (int status : new int[] { 400, 402, 418, 422, 451, 499 }) {
+			Exception exception = handler.decode("OrderClient#get",
+					response(status, BASE_URL + "/api/orders/1"));
+
+			feignException(exception, status);
+		}
+	}
+
+	@Test
+	void feignDefaultDecoderPreservesStatusAndBody() {
 		Exception exception = handlerWith("orders", apiKeyService("orders", BASE_URL, "/api/orders"))
 				.decode("OrderClient#get", response(403, BASE_URL + "/api/orders/1"));
 
-		// 异常类型同样是契约：不能退化成 FeignException，cause 必须保留原始错误状态
-		assertThat(exception).isInstanceOf(FeignAuthTokenException.class);
-		assertThat(feignCause(exception, 403).contentUTF8()).isEmpty();
+		FeignException feign = feignException(exception, 403);
+		assertThat(feign.contentUTF8()).isEmpty();
 	}
 
 	@Test
-	void unmatchedServiceIsReportedAsUnknownName() {
+	void unmatchedServiceUsesFeignDefaultDecoder() {
 		FeignAuthStatusHandler handler = handlerWith("orders", apiKeyService("orders", BASE_URL, "/api/orders"));
 
-		assertThat(messageOf(handler.decode("OrderClient#get",
-				response(403, "https://other.example.com/api/orders/1"))))
-				.isEqualTo("FeignAuth: service 'unknown' returned 403,"
-						+ " the remote service explicitly rejected this request");
+		Exception exception = handler.decode("OrderClient#get",
+				response(403, "https://other.example.com/api/orders/1"));
+
+		feignException(exception, 403);
 	}
 
 	@Test
@@ -118,8 +106,9 @@ class FeignAuthStatusMessageTest {
 		Throwable exception = catchThrowable(client::read);
 
 		assertThat(exception).isInstanceOf(RetryableException.class);
+		assertThat(exception).isNotInstanceOf(FeignAuthRetryableException.class);
 		// 这里的 retryAfter 来自响应头 Retry-After: 1（Feign 的 ErrorDecoder.Default 读的），
-		// 不是 starter 自己设的——302 属于非 4xx/5xx，starter 交回默认解码器
+		// 不是 starter 自己设的——正文超限不能判定令牌过期，302 交给默认解码器
 		assertThat(((RetryableException) exception).retryAfter()).isNotNull();
 		assertThat(feignCause(exception, 302).contentUTF8()).startsWith(EXPIRED_BODY).hasSize(MAX_ERROR_BODY_BYTES);
 		assertThat(body.bytesRead()).isEqualTo(MAX_ERROR_BODY_BYTES + 1);
@@ -133,8 +122,8 @@ class FeignAuthStatusMessageTest {
 		Exception exception = handler("orders", apiKeyService("orders", BASE_URL, "/api/orders"), tokenFetcher)
 				.decode("OrderClient#get", response(401, BASE_URL + "/api/orders/1"));
 
-		// 只有 oauth2 服务才驱逐令牌；api-key 服务即使是 401 也只报文案
-		assertThat(exception).isInstanceOf(FeignAuthTokenException.class);
+		// 只有 oauth2 服务才驱逐令牌；api-key 服务即使是 401 也交给 Feign 默认解码器
+		feignException(exception, 401);
 		verifyNoInteractions(tokenFetcher);
 	}
 
@@ -350,8 +339,8 @@ class FeignAuthStatusMessageTest {
 
 			Exception exception = handler("measure", service, tokenFetcher).decode("MeasureClient#get", response);
 
-			assertThat(exception).isInstanceOf(FeignAuthTokenException.class);
-			assertThat(feignCause(exception, 500).contentUTF8()).isEqualTo("{\"code\":42");
+			FeignException feign = feignException(exception, 500);
+			assertThat(feign.contentUTF8()).isEqualTo("{\"code\":42");
 			assertThat(logs.contains(Level.WARN, "Failed to read response body")).isTrue();
 			// 截断的正文不足以判定令牌过期，不能据此清缓存重放
 			verifyNoInteractions(tokenFetcher);
@@ -371,9 +360,9 @@ class FeignAuthStatusMessageTest {
 		Exception exception = handler("measure", service, tokenFetcher).decode("MeasureClient#get", response);
 
 		// 只有完整读完的正文才参与过期判定：读取既然失败了，这条响应就按普通远程错误处理
-		assertThat(exception).isInstanceOf(FeignAuthTokenException.class);
+		FeignException feign = feignException(exception, 500);
 		assertThat(exception instanceof RetryableException).isFalse();
-		assertThat(feignCause(exception, 500).contentUTF8()).isEqualTo(EXPIRED_BODY);
+		assertThat(feign.contentUTF8()).isEqualTo(EXPIRED_BODY);
 		verifyNoInteractions(tokenFetcher);
 	}
 
@@ -427,7 +416,7 @@ class FeignAuthStatusMessageTest {
 
 			Exception exception = handler.decode("MeasureClient#get", response);
 
-			assertThat(exception).as(body).isInstanceOf(FeignAuthTokenException.class);
+			feignException(exception, 500);
 			assertThat(exception instanceof RetryableException).as(body).isFalse();
 		}
 		verifyNoInteractions(tokenFetcher);
@@ -444,8 +433,8 @@ class FeignAuthStatusMessageTest {
 
 		Exception exception = handler("measure", service, tokenFetcher).decode("MeasureClient#get", response);
 
-		assertThat(exception).isInstanceOf(FeignAuthTokenException.class);
-		assertThat(feignCause(exception, 500).contentUTF8()).startsWith(EXPIRED_BODY).hasSize(MAX_ERROR_BODY_BYTES);
+		FeignException feign = feignException(exception, 500);
+		assertThat(feign.contentUTF8()).startsWith(EXPIRED_BODY).hasSize(MAX_ERROR_BODY_BYTES);
 		assertThat(body.bytesRead()).isEqualTo(MAX_ERROR_BODY_BYTES + 1);
 		verifyNoInteractions(tokenFetcher);
 	}
@@ -458,8 +447,8 @@ class FeignAuthStatusMessageTest {
 
 		Exception exception = handlerWith("orders", service).decode("OrderClient#get", response);
 
-		assertThat(exception).isInstanceOf(FeignAuthTokenException.class);
-		assertThat(feignCause(exception, 503).contentUTF8()).startsWith("unavailable").hasSize(MAX_ERROR_BODY_BYTES);
+		FeignException feign = feignException(exception, 503);
+		assertThat(feign.contentUTF8()).startsWith("unavailable").hasSize(MAX_ERROR_BODY_BYTES);
 		assertThat(body.bytesRead()).isEqualTo(MAX_ERROR_BODY_BYTES + 1);
 	}
 
@@ -485,6 +474,14 @@ class FeignAuthStatusMessageTest {
 	private static String messageOf(Exception exception) {
 		assertThat(exception).isNotNull();
 		return exception.getMessage();
+	}
+
+	private static FeignException feignException(Throwable exception, int status) {
+		assertThat(exception).isInstanceOf(FeignException.class)
+				.isNotInstanceOf(FeignAuthTokenException.class);
+		FeignException feign = (FeignException) exception;
+		assertThat(feign.status()).isEqualTo(status);
+		return feign;
 	}
 
 	private static FeignException feignCause(Throwable exception, int status) {
