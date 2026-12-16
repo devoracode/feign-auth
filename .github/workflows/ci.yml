@@ -154,3 +154,46 @@ jobs:
             "-Dboot.version=${{ matrix.boot }}" \
             "-Dspring-cloud.version=${{ matrix.spring-cloud }}" \
             "-Dfeign-auth.test.redis-port=$REDIS_PORT"
+
+  # Redis 禁用脚本后验证 commands 模式：确保该模式不依赖 EVAL/EVALSHA
+  redis-commands:
+    name: Redis commands mode without Lua (JDK 17)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: maven
+      - name: Start Redis with scripts disabled
+        run: |
+          cat > /tmp/redis-no-lua.conf <<'EOF'
+          bind 0.0.0.0
+          protected-mode no
+          rename-command EVAL ""
+          rename-command EVALSHA ""
+          EOF
+          docker run -d --name redis-no-lua -p 16379:6379 \
+            -v /tmp/redis-no-lua.conf:/usr/local/etc/redis/redis.conf:ro \
+            redis:7.2-alpine redis-server /usr/local/etc/redis/redis.conf
+          for i in $(seq 1 30); do
+            if docker exec redis-no-lua redis-cli ping >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec redis-no-lua redis-cli ping
+          eval_result="$(docker exec redis-no-lua redis-cli EVAL 'return 1' 0 2>&1 || true)"
+          case "$eval_result" in
+            *"unknown command"*) ;;
+            *) echo "::error::EVAL is still enabled: $eval_result"; exit 1 ;;
+          esac
+      - name: Run commands mode integration test
+        run: |
+          mvn --batch-mode --no-transfer-progress \
+            -pl feign-auth-spring-boot-starter -am test \
+            "-Dtest=FeignRedisIntegrationTest#commandsModeRefreshesTokenAndCleansCacheThroughFeignAndRedis" \
+            "-Dsurefire.failIfNoSpecifiedTests=false" \
+            "-Dfeign-auth.test.redis-port=16379"

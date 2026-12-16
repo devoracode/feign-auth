@@ -70,6 +70,11 @@ final class FeignAuthPropertiesValidator {
 		if (redis.resolvedMode() == null) {
 			throw invalid(REDIS_PREFIX + "mode", redis.getMode(), "must be either 'lua' or 'commands'");
 		}
+		if (redis.usesCommands() && log.isWarnEnabled()) {
+			log.warn("FeignAuth: feign-auth.cache.redis.mode=commands is a best-effort mode: unlock, conditional"
+				+ " write/delete and eviction use separate GET/SET/DEL commands and may race across instances;"
+				+ " use lua when possible, and select commands only when this risk is accepted");
+		}
 		if (redis.getKeyPrefix() == null) {
 			throw invalid(REDIS_PREFIX + "key-prefix", null, "must not be null");
 		}

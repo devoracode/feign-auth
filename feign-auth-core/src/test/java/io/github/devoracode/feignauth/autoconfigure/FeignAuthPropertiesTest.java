@@ -345,6 +345,40 @@ class FeignAuthPropertiesTest {
 	}
 
 	@Test
+	void commandsRedisModeWarnsAboutNonAtomicRisk() {
+		FeignAuthProperties properties = new FeignAuthProperties();
+		properties.getCache().setProvider("redis");
+		properties.getCache().getRedis().setMode("commands");
+
+		LogCaptures logs = LogCaptures.attach(FeignAuthPropertiesValidator.class);
+		try {
+			properties.afterPropertiesSet();
+
+			assertThat(logs.contains(Level.WARN, "mode=commands")).isTrue();
+			assertThat(logs.contains(Level.WARN, "GET/SET/DEL")).isTrue();
+		}
+		finally {
+			logs.detach();
+		}
+	}
+
+	@Test
+	void luaRedisModeDoesNotWarnAboutCommandsRisk() {
+		FeignAuthProperties properties = new FeignAuthProperties();
+		properties.getCache().setProvider("redis");
+
+		LogCaptures logs = LogCaptures.attach(FeignAuthPropertiesValidator.class);
+		try {
+			properties.afterPropertiesSet();
+
+			assertThat(logs.contains(Level.WARN, "mode=commands")).isFalse();
+		}
+		finally {
+			logs.detach();
+		}
+	}
+
+	@Test
 	void invalidRedisSettingsAreIgnoredWhenProviderIsLocal() {
 		// local 模式下 Redis 配置不会被任何 Bean 读取，写错也不该拦住启动
 		FeignAuthProperties properties = new FeignAuthProperties();

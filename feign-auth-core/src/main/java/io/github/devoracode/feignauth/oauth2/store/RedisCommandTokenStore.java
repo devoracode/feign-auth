@@ -17,6 +17,11 @@ public class RedisCommandTokenStore extends RedisTokenStore {
 		super(factory, redis);
 	}
 
+	/** 测试缝：注入已构造的模板，验证 commands 模式不会执行 Lua 脚本。 */
+	RedisCommandTokenStore(StringRedisTemplate redisTemplate, FeignAuthProperties.Redis redis) {
+		super(redisTemplate, redis);
+	}
+
 	@Override
 	public boolean putIfOwner(String key, OAuth2AccessToken token, String lockKey, String owner) {
 		StringRedisTemplate redis = getRedisTemplate();

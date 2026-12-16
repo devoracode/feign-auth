@@ -223,7 +223,7 @@ public class FeignAuthProperties implements InitializingBean {
 	@Setter
 	public static class Redis {
 
-		/** Redis 缓存与锁的实现，可设为 {@code lua} 或 {@code commands}。 */
+		/** Redis 缓存与锁的实现，默认 {@code lua}；{@code commands} 是显式接受非原子风险的降级模式。 */
 		private String mode = "lua";
 
 		/**

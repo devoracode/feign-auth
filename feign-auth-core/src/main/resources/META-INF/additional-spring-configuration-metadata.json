@@ -167,7 +167,7 @@
     {
       "name": "feign-auth.cache.redis.mode",
       "type": "java.lang.String",
-      "description": "Redis implementation: lua or commands. The commands mode requires no scripting or transactions, and separates conditional checks from some writes.",
+      "description": "Redis implementation: lua (default) or commands. The commands mode is an explicit best-effort choice for deployments without Redis scripts; its GET/SET/DEL operations are not atomic and can race across instances.",
       "defaultValue": "lua"
     },
     {

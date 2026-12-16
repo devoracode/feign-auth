@@ -599,7 +599,7 @@ token-prefix: "Bearer "     # 结果为 Authorization: Bearer eyJ...
 | 配置键 | 类型 | 默认值 | 含义 |
 |---|---|---|---|
 | `provider` | String | `local` | 缓存与锁的实现：`local` 或 `redis`（忽略大小写） |
-| `redis.mode` | String | `lua` | 同时选择 Redis 锁和 Token 缓存实现。可选 `lua` 或 `commands`，忽略大小写 |
+| `redis.mode` | String | `lua` | 同时选择 Redis 锁和 Token 缓存实现。默认 `lua`；`commands` 是显式接受非原子风险的降级模式，忽略大小写 |
 | `redis.key-prefix` | String | `feign-auth:` | Redis 键前缀（命名空间）；不能为 `null`。实现会自行拼 `token:` 与 `lock:`，前缀里不要重复这两个后缀 |
 | `redis.lock-max-retries` | int | `60` | 获取 Redis 锁失败后的最大重试次数；`0` 表示只尝试一次 |
 | `redis.lock-ttl-seconds` | long | `30` | 成功获取 Redis 锁后的租期，单位为秒；必须大于 `0`。应不小于三个 HTTP 超时之和（取号的最坏耗时），否则启动时告警 |
@@ -617,9 +617,9 @@ token-prefix: "Bearer "     # 结果为 Authorization: Bearer eyJ...
 
 单机 Redis 使用上表的扁平键。Redis Cluster 中，原锁键与 Token 键不同槽时，锁键改用 `lock-slot:` 命名空间与 Token 键同槽；冷却键同样只在集群模式下通过 hash tag 与 Token 键同槽。此类集群升级时需统一切换实例版本，混合版本会各用一把锁。
 
-#### Redis 无 Lua 模式
+#### Redis 无 Lua 模式（`commands`，显式接受风险）
 
-Redis 服务禁用脚本和事务时，可以显式启用普通命令实现。
+默认仍是 `lua`。只有业务系统确实无法启用 Redis Lua/脚本、并接受下面的非原子风险时，才显式切换到 `commands`；选择该模式即表示接受这些风险，启动时会记录一条 WARN。
 
 ```yaml
 feign-auth:
@@ -629,7 +629,7 @@ feign-auth:
       mode: commands
 ```
 
-`lua` 模式原子完成持有者校验与写入、比对解锁、比对清理和驱逐冷却。`commands` 模式使用 `GET`、`SET`、`EXISTS` 和 `DEL`，同一应用的各实例应统一模式。
+`lua` 模式原子完成持有者校验与写入、比对解锁、比对清理和驱逐冷却。`commands` 模式使用 `GET`、`SET`、`EXISTS` 和 `DEL`，同一应用的各实例应统一模式。CI 会在禁用 `EVAL`/`EVALSHA` 的 Redis 上验证 `commands` 模式不依赖脚本。
 
 **`commands` 模式的并发风险**
 
