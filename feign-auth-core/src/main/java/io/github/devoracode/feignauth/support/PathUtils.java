@@ -4,8 +4,12 @@ import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
 
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 /**
  * 用于归一化请求路径并匹配已配置路径前缀的工具类。
@@ -32,6 +36,11 @@ import java.util.Locale;
  * @since 1.0.0
  */
 public final class PathUtils {
+
+	/** 归一化前缀列表缓存的条目上限：入参来自配置，不应无界增长。 */
+	private static final int MAX_PREFIX_CACHE_ENTRIES = 256;
+
+	private static final ConcurrentMap<List<String>, List<String>> PREFIX_CACHE = new ConcurrentHashMap<>();
 
 	private PathUtils() {
 	}
@@ -370,25 +379,11 @@ public final class PathUtils {
 		if (prefixes == null || StringUtils.isBlank(requestPath)) {
 			return 0;
 		}
-		int best = 0;
+		List<String> list = new ArrayList<>();
 		for (String prefix : prefixes) {
-			String normalizedPrefix = StringUtils.stripEnd(normalizePath(prefix), "/");
-			if (StringUtils.isBlank(normalizedPrefix)) {
-				// 只有显式 "/" 是全路径兜底；空白、纯 query、重复斜杠不能退化成通配。
-				if ("/".equals(prefix) && requestPath.startsWith("/")) {
-					best = Math.max(best, 1);
-				}
-				continue;
-			}
-			boolean matches = requestPath.length() == normalizedPrefix.length()
-					? requestPath.equals(normalizedPrefix)
-					: requestPath.startsWith(normalizedPrefix)
-							&& requestPath.charAt(normalizedPrefix.length()) == '/';
-			if (matches) {
-				best = Math.max(best, normalizedPrefix.length());
-			}
+			list.add(prefix);
 		}
-		return best;
+		return bestPrefixMatchLength(list, requestPath);
 	}
 
 	/**
@@ -404,7 +399,48 @@ public final class PathUtils {
 	 * @see #bestPrefixMatchLength(Iterable, String)
 	 */
 	public static int bestPrefixMatchLength(List<String> prefixes, String requestPath) {
-		return bestPrefixMatchLength((Iterable<String>) prefixes, requestPath);
+		if (prefixes == null || StringUtils.isBlank(requestPath)) {
+			return 0;
+		}
+		int best = prefixes.contains("/") && requestPath.startsWith("/") ? 1 : 0;
+		for (String prefix : normalizedPrefixes(prefixes)) {
+			boolean matches = requestPath.length() == prefix.length()
+					? requestPath.equals(prefix)
+					: requestPath.startsWith(prefix) && requestPath.charAt(prefix.length()) == '/';
+			if (matches) {
+				best = Math.max(best, prefix.length());
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * 按前缀列表内容缓存归一化结果；列表在运行期被修改时，下一次查找会因内容不同而重新归一化。
+	 */
+	private static List<String> normalizedPrefixes(List<String> prefixes) {
+		if (prefixes.isEmpty()) {
+			return Collections.emptyList();
+		}
+		List<String> cached = PREFIX_CACHE.get(prefixes);
+		if (cached != null) {
+			return cached;
+		}
+		List<String> normalized = new ArrayList<>(prefixes.size());
+		for (String prefix : prefixes) {
+			String normalizedPrefix = StringUtils.stripEnd(normalizePath(prefix), "/");
+			if (!StringUtils.isBlank(normalizedPrefix)) {
+				normalized.add(normalizedPrefix);
+			}
+		}
+		List<String> result = Collections.unmodifiableList(normalized);
+		if (PREFIX_CACHE.size() < MAX_PREFIX_CACHE_ENTRIES) {
+			List<String> existing = PREFIX_CACHE.putIfAbsent(
+					Collections.unmodifiableList(new ArrayList<>(prefixes)), result);
+			if (existing != null) {
+				return existing;
+			}
+		}
+		return result;
 	}
 
 }

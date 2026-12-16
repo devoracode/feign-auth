@@ -159,13 +159,8 @@ final class SafeMethodRetryer implements Retryer {
 			if (prefixes == null || prefixes.isEmpty()) {
 				return false;
 			}
-			for (String prefix : prefixes) {
-				if ("/".equals(prefix) || this.requestPath.equals(prefix)
-						|| (!this.requestPath.isEmpty() && this.requestPath.startsWith(prefix + "/"))) {
-					return true;
-				}
-			}
-			return false;
+			// 与 ServiceMatcher / OAuth2ClientMatcher 共用同一套段边界匹配语义；前缀已按重试口径折叠斜杠
+			return prefixes.contains("/") || PathUtils.bestPrefixMatchLength(prefixes, this.requestPath) > 0;
 		}
 
 		private static Set<Request.HttpMethod> methods(List<String> configuredMethods) {

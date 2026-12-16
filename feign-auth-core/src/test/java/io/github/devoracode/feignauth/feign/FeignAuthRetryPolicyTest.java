@@ -104,6 +104,17 @@ class FeignAuthRetryPolicyTest {
 	}
 
 	@Test
+	void configuredRetryPathKeepsRepeatedSlashNormalization() {
+		FeignAuthProperties properties = defaultRetryProperties(retry ->
+				retry.getPathPrefixes().put("POST", Collections.singletonList("/queries//")));
+		AtomicInteger attempts = new AtomicInteger();
+		Orders orders = transportFailureClient(attempts, properties);
+
+		assertThatThrownBy(orders::query).isInstanceOf(RetryableException.class);
+		assertThat(attempts.get()).isEqualTo(2);
+	}
+
+	@Test
 	void configuredMethodCanRetryWithoutAPathRule() {
 		FeignAuthProperties properties = defaultRetryProperties(retry ->
 				retry.setAlwaysRetryMethods(Arrays.asList("GET", "HEAD", "OPTIONS", "POST")));

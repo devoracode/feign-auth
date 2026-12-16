@@ -2,6 +2,7 @@ package io.github.devoracode.feignauth.support;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -50,6 +51,18 @@ class PathUtilsTest {
 		assertThat(PathUtils.bestPrefixMatchLength(Collections.singletonList("?tenant=orders"), "/api/v1")).isZero();
 		assertThat(PathUtils.bestPrefixMatchLength(Collections.singletonList("/?tenant=orders"), "/api/v1")).isZero();
 		assertThat(PathUtils.bestPrefixMatchLength(Collections.singletonList("//"), "/api/v1")).isZero();
+	}
+
+	@Test
+	void prefixCacheFollowsInPlaceListChanges() {
+		List<String> prefixes = new ArrayList<>(Collections.singletonList("/api/orders"));
+
+		assertThat(PathUtils.bestPrefixMatchLength(prefixes, "/api/orders/1")).isEqualTo(11);
+
+		prefixes.set(0, "/api/account");
+
+		assertThat(PathUtils.bestPrefixMatchLength(prefixes, "/api/orders/1")).isZero();
+		assertThat(PathUtils.bestPrefixMatchLength(prefixes, "/api/account/1")).isEqualTo(12);
 	}
 
 	@Test
